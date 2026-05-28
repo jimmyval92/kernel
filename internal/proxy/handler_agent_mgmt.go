@@ -232,6 +232,17 @@ func (h *ProxyHandler) HandleUpdateGovernance(w http.ResponseWriter, r *http.Req
 	}
 	agentID := parts[3]
 
+	// Tenant isolation (cross-tenant authz, same family as the #18/#19 fixes):
+	// the agent ID comes from the URL but GetPoliciesForAgent is keyed on
+	// agentID alone, NOT customer-scoped — so without this check Customer A
+	// could load and overwrite Customer B's policy (disable B's scanners,
+	// reassign ownership). Verify ownership BEFORE any policy read/mutation.
+	// 404 (not 403) so a cross-tenant caller can't confirm the agent exists.
+	if !h.AgentStore.AgentBelongsTo(agentID, claims.CustomerID) {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
 	var updates struct {
 		GuardrailID string `json:"guardrail_id"`
 		ControlID   string `json:"control_id"`

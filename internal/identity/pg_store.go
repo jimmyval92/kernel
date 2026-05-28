@@ -130,6 +130,24 @@ func (s *PgAgentStore) List() []Agent {
 	return list
 }
 
+// AgentBelongsTo reports whether agentID exists and is owned by customerID.
+// Single EXISTS query; returns false for not-found and wrong-owner alike (and
+// on any error — fail closed) so callers can 404 without leaking existence.
+func (s *PgAgentStore) AgentBelongsTo(agentID, customerID string) bool {
+	if agentID == "" || customerID == "" {
+		return false
+	}
+	var exists bool
+	err := s.db.QueryRow(
+		`SELECT EXISTS(SELECT 1 FROM agents WHERE id = $1 AND customer_id = $2)`,
+		agentID, customerID,
+	).Scan(&exists)
+	if err != nil {
+		return false
+	}
+	return exists
+}
+
 func (s *PgAgentStore) ListByCustomer(customerID string) []Agent {
 	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id FROM agents WHERE customer_id = $1", customerID)
 	if err != nil {

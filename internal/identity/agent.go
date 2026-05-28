@@ -34,6 +34,11 @@ type AgentStore interface {
 	Register(agent Agent, customerID string) error
 	List() []Agent
 	ListByCustomer(customerID string) []Agent
+	// AgentBelongsTo reports whether agentID exists AND is owned by customerID.
+	// Returns false for BOTH "not found" and "owned by another customer" so
+	// callers can return 404 without leaking the agent's existence across
+	// tenants. Used by tenant-isolation checks on agent-scoped endpoints.
+	AgentBelongsTo(agentID, customerID string) bool
 }
 
 type InMemoryAgentStore struct {
@@ -174,4 +179,13 @@ func (s *InMemoryAgentStore) ListByCustomer(customerID string) []Agent {
 		}
 	}
 	return list
+}
+
+// AgentBelongsTo reports whether agentID is owned by customerID.
+func (s *InMemoryAgentStore) AgentBelongsTo(agentID, customerID string) bool {
+	if agentID == "" || customerID == "" {
+		return false
+	}
+	a, ok := s.agents[agentID]
+	return ok && a.CustomerID == customerID
 }

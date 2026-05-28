@@ -1,0 +1,26 @@
+# Kernel Data Access Policy
+# Purpose: Governs agents with access to sensitive company knowledge.
+
+agent:
+  id: support-analyst-01
+  name: Customer Data Analyst
+
+guardrails:
+  pii: true
+  secrets: true
+  injections: true
+
+rules:
+  - action: "list_users"
+    verdict: "ALLOW"
+
+  - action: "get_user_financials"
+    verdict: "REQUIRE_HUMAN" # Financial data is sensitive
+
+  - action: "delete_user"
+    verdict: "DENY" # Support agents cannot delete users
+
+control_groups:
+  rate_limit:
+    max_requests: 50
+    window_seconds: 60 # Prevent scraping

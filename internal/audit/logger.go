@@ -1,0 +1,138 @@
+package audit
+
+import (
+	"fmt"
+	"log/slog"
+	"time"
+
+	"github.com/onkernel/kernel/internal/owasp"
+	"github.com/google/uuid"
+)
+
+// GlobalStore is the PostgreSQL audit store, set at startup. Must be non-nil before any Log() call.
+var GlobalStore *PgAuditStore
+
+type Event string
+
+const (
+	EventTokenIssued    Event = "token_issued"
+	EventTokenDenied    Event = "token_denied"
+	EventActionExecuted Event = "action_executed"
+	EventPolicyDenial   Event = "policy_denial"
+	EventBlocked        Event = "blocked"
+	EventCircuitTrip    Event = "circuit_trip"
+	EventEscalated      Event = "escalated"
+	EventApproved       Event = "approved"
+	EventRejected       Event = "rejected"
+	EventAnomaly        Event = "anomaly_detected"
+	EventIntentDrift    Event = "intent_drift"
+	EventPIIDetected    Event = "pii_detected"
+	EventSecretBlocked  Event = "secret_blocked"
+	EventSecurityBlocked Event = "security_blocked"
+	EventControlBlocked Event = "control_blocked"
+
+	// Encryption Events
+	EventKeyRegistered  Event = "key_registered"
+	EventDataEncrypted  Event = "data_fetched_encrypted"
+
+	// Configuration Events (Audit of the Auditor)
+	EventAgentCreated    Event = "agent_registered"
+	EventPolicyAttached  Event = "policy_attached"
+	EventGuardrailUpdate Event = "guardrail_updated"
+	EventControlUpdate   Event = "control_group_updated"
+
+	// Plan / Billing Events — emitted by PR2 enforcement code per pricing
+	// spec §2.3. Constants ship now so PR2 doesn't have to touch the audit
+	// module to add them; nothing currently emits them.
+	EventPlanLimitExceeded Event = "plan_limit_exceeded"
+	EventPlanCeilingHit    Event = "plan_ceiling_hit"
+	EventPlanSoftWarning   Event = "plan_soft_warning"
+	EventFeatureNotInTier  Event = "feature_not_in_tier"
+	EventAuditPruned       Event = "audit_pruned"
+
+	// Slack approval events (W1.9). Emitted by the dispatch goroutine + the
+	// /v1/slack/interactions callback. Reuse EventApproved/EventRejected
+	// when a Slack user is the approver — distinguish via the
+	// `decision_source='slack_approval'` field on the audit row (PSE locked
+	// Audit-2 to option b). The Requested/DispatchFailed events are
+	// telemetry: how often we sent a Block Kit message vs how often Slack
+	// rejected it (5s timeout / 5xx / 429 retry exhausted).
+	EventSlackApprovalRequested Event = "slack_approval_requested"
+	EventSlackDispatchFailed    Event = "slack_dispatch_failed"
+	EventSlackCallbackInvalid   Event = "slack_callback_invalid"
+)
+
+type AuditEntry struct {
+	ID             string      `json:"id"`
+	CustomerID     string      `json:"customer_id,omitempty"`
+	// WorkspaceID is the sandbox-or-prod workspace the event belongs to.
+	// Nullable in the DB until PR3 NOT NULL flip; system events that
+	// pre-date workspaces or aren't scoped to one leave it empty.
+	WorkspaceID    string      `json:"workspace_id,omitempty"`
+	// RegulatoryAnchor (W1.11) — canonical regulatory anchors this event is
+	// mapped to. Inherited from the policy's RegulatoryRefs at verdict time
+	// (every verdict type — ALLOW, DENY, REQUIRE_HUMAN, BLOCKED — propagates
+	// the anchors). Stored as TEXT[] in `audit_events.regulatory_anchor`
+	// with a GIN index for the OR-semantics filter on `GET /api/audit`.
+	RegulatoryAnchor []string `json:"regulatory_anchor,omitempty"`
+	ChainID        string      `json:"chain_id,omitempty"`
+	Timestamp      string      `json:"timestamp"`
+	Event          Event       `json:"event"`
+	AgentID        string                 `json:"agent_id,omitempty"`
+	Action         string                 `json:"action,omitempty"`
+	Amount         float64                `json:"amount,omitempty"`
+	Currency       string                 `json:"currency,omitempty"`
+	Result         interface{}            `json:"result,omitempty"`
+	ReasoningTrace string                 `json:"reasoning_trace,omitempty"`
+	Alternatives   []map[string]interface{} `json:"alternatives,omitempty"`
+	DurationMs     int64                  `json:"duration_ms,omitempty"`
+	Tags           []string               `json:"tags,omitempty"`
+	References     []owasp.Reference      `json:"references,omitempty"`
+	DecisionSource string                 `json:"decision_source,omitempty"`
+	Approver       string                 `json:"approver,omitempty"`
+}
+
+type AuditStore interface {
+	Save(entry AuditEntry) error
+	List(customerID string) ([]AuditEntry, error)
+	GetByID(id string) (AuditEntry, bool)
+}
+
+func Log(entry AuditEntry) {
+	entry.ID = uuid.New().String()
+	entry.Timestamp = time.Now().Format(time.RFC3339)
+	slog.Info("audit.event", "event", entry.Event, "source", entry.DecisionSource, "approver", entry.Approver, "agent_id", entry.AgentID)
+
+	// Auto-populate enforcement references for denial/block/escalation events
+	if len(entry.References) == 0 {
+		resultStr := fmt.Sprintf("%v", entry.Result)
+		entry.References = owasp.GetEnforcementReferences(string(entry.Event), entry.Action, resultStr)
+	}
+
+	if entry.DecisionSource == "" {
+		entry.DecisionSource = "kernel"
+	}
+
+	if GlobalStore != nil {
+		if err := GlobalStore.LogEvent(entry); err != nil {
+			slog.Error("audit.log_failed", "error", err, "event", entry.Event)
+		}
+	} else {
+		slog.Warn("audit.event_dropped", "event", entry.Event, "agent_id", entry.AgentID, "reason", "no store")
+	}
+
+	GlobalStreamer.Broadcast(entry)
+}
+
+func GetByID(id string) (AuditEntry, bool) {
+	if GlobalStore != nil {
+		return GlobalStore.GetByID(id)
+	}
+	return AuditEntry{}, false
+}
+
+func ToggleTag(id, tag string) {
+	if GlobalStore != nil {
+		GlobalStore.ToggleTag(id, tag)
+	}
+}

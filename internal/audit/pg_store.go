@@ -1,0 +1,597 @@
+package audit
+
+import (
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/lib/pq"
+
+	"github.com/onkernel/kernel/internal/database"
+	"github.com/onkernel/kernel/internal/owasp"
+)
+
+type PgAuditStore struct {
+	db    *sql.DB
+	chain *ChainComputer // W2.1 — per-customer tamper-evident hash chain. nil = legacy mode (chain columns NULL).
+}
+
+func NewPgAuditStore(db *sql.DB) *PgAuditStore {
+	return &PgAuditStore{db: db}
+}
+
+// SetChainComputer wires the W2.1 hash chain. Called once at boot from
+// proxy.BuildProxyHandler after KERNEL_AUDIT_SIGNING_KEY_PRIVATE is loaded.
+// A nil computer (or one constructed with a nil signer) leaves chain columns
+// NULL on every write — useful for tests + dev environments that haven't
+// configured the signing key.
+func (s *PgAuditStore) SetChainComputer(c *ChainComputer) {
+	s.chain = c
+}
+
+func (s *PgAuditStore) LogEvent(entry AuditEntry) error {
+	if entry.ID == "" {
+		entry.ID = uuid.New().String()
+	}
+	if entry.Timestamp == "" {
+		entry.Timestamp = time.Now().UTC().Format(time.RFC3339)
+	}
+	// W2.1 — unify the timestamp used in the chain hash with the one stored
+	// in created_at. Three pitfalls to navigate:
+	//
+	//   1. Two separate time.Now() calls drift by microseconds → write-time
+	//      hash uses one value, read-time canonical uses another → false
+	//      tamper alert. Solution: compute once, use everywhere.
+	//   2. audit_events.created_at is `TIMESTAMP` (no time zone). Postgres
+	//      strips TZ on INSERT; lib/pq returns the time in UTC on SELECT.
+	//      If we write a local-TZ string into entry.Timestamp but store the
+	//      stripped time in created_at, the verifier's read+reformat
+	//      produces a UTC string ≠ local string → false tamper. Solution:
+	//      normalize to UTC throughout.
+	//   3. RFC3339 has second precision; the time.Time from time.Now() has
+	//      nanoseconds. Round-trip through string format truncates;
+	//      Postgres TIMESTAMP can store microseconds. Solution: truncate
+	//      to second precision on both sides so format → store → read →
+	//      format is exact.
+	//
+	// Lessons captured: any column that participates in a hash chain must
+	// be written + read through the SAME canonicalization. Mismatches in
+	// any of TZ / precision / format silently produce "tamper" alerts.
+	canonicalTime, parseErr := time.Parse(time.RFC3339, entry.Timestamp)
+	if parseErr != nil {
+		canonicalTime = time.Now()
+		entry.Timestamp = canonicalTime.UTC().Format(time.RFC3339)
+	}
+	canonicalTime = canonicalTime.UTC().Truncate(time.Second)
+	// Re-normalize the canonical string in case the caller gave us a
+	// local-TZ value — chain hash uses entry.Timestamp, must match what the
+	// verifier will reconstruct from created_at.
+	entry.Timestamp = canonicalTime.Format(time.RFC3339)
+
+	// Auto-populate enforcement references if not already set
+	if len(entry.References) == 0 {
+		resultStr := fmt.Sprintf("%v", entry.Result)
+		entry.References = owasp.GetEnforcementReferences(string(entry.Event), entry.Action, resultStr)
+	}
+
+	resultJson, _ := json.Marshal(entry.Result)
+	tagsJson, _ := json.Marshal(entry.Tags)
+	refsJson, _ := json.Marshal(entry.References)
+
+	// W1.11 — regulatory_anchor is TEXT[] NOT NULL DEFAULT '{}'. Nil slice
+	// persists as `{}` via pq.Array.
+	regAnchor := entry.RegulatoryAnchor
+	if regAnchor == nil {
+		regAnchor = []string{}
+	}
+
+	// W2.1 — compute hash chain + Ed25519 signature inside the same
+	// transaction as the INSERT. Skip cleanly (NULLs) if no chain computer
+	// is configured OR if the entry has no customer_id (system events).
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("audit: begin tx: %w", err)
+	}
+	defer tx.Rollback() // no-op after Commit; safe to defer
+
+	var chainSeq sql.NullInt64
+	var chainHash, entrySignature []byte
+	if s.chain != nil {
+		seq, hash, sig, chainErr := s.chain.ComputeAndAppend(tx, entry)
+		if chainErr == nil {
+			chainSeq = sql.NullInt64{Int64: seq, Valid: true}
+			chainHash = hash
+			entrySignature = sig
+		} else if chainErr != sql.ErrTxDone {
+			// sql.ErrTxDone is the documented "skip chain" sentinel. Any
+			// other error is real — surface it.
+			return fmt.Errorf("audit chain compute: %w", chainErr)
+		}
+	}
+
+	if _, err = tx.Exec(`
+		INSERT INTO audit_events
+		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, created_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
+	`,
+		entry.ID, entry.CustomerID, database.NullString(entry.WorkspaceID), entry.ChainID, entry.AgentID, entry.Event, "", entry.Action,
+		entry.Amount, entry.Currency, entry.ReasoningTrace, resultJson, tagsJson, refsJson,
+		entry.DecisionSource, entry.Approver, pq.Array(regAnchor), chainSeq, chainHash, entrySignature, canonicalTime,
+	); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ToggleTag adds or removes a tag on an audit event in the database.
+func (s *PgAuditStore) ToggleTag(id, tag string) error {
+	// Fetch current tags
+	var tagsJson []byte
+	err := s.db.QueryRow("SELECT COALESCE(tags, '[]'::jsonb) FROM audit_events WHERE id = $1", id).Scan(&tagsJson)
+	if err != nil {
+		return err
+	}
+
+	var tags []string
+	json.Unmarshal(tagsJson, &tags)
+
+	// Toggle
+	found := false
+	for i, t := range tags {
+		if t == tag {
+			tags = append(tags[:i], tags[i+1:]...)
+			found = true
+			break
+		}
+	}
+	if !found {
+		tags = append(tags, tag)
+	}
+
+	newTagsJson, _ := json.Marshal(tags)
+	_, err = s.db.Exec("UPDATE audit_events SET tags = $1 WHERE id = $2", newTagsJson, id)
+	return err
+}
+
+func (s *PgAuditStore) GetByID(id string) (AuditEntry, bool) {
+	var e AuditEntry
+	var resultJson, tagsJson, refsJson []byte
+	var t time.Time
+	var amount sql.NullFloat64
+	var currency, reasoningTrace, chainID, decisionSource, approver, scannedCustomerID, workspaceID sql.NullString
+	var regAnchor pq.StringArray
+
+	err := s.db.QueryRow(`
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, created_at
+		FROM audit_events WHERE id = $1
+	`, id).Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &t)
+
+	if err != nil {
+		return AuditEntry{}, false
+	}
+
+	e.Timestamp = t.Format(time.RFC3339)
+	if scannedCustomerID.Valid { e.CustomerID = scannedCustomerID.String }
+	if workspaceID.Valid { e.WorkspaceID = workspaceID.String }
+	e.RegulatoryAnchor = []string(regAnchor)
+	if chainID.Valid { e.ChainID = chainID.String }
+	if amount.Valid { e.Amount = amount.Float64 }
+	if currency.Valid { e.Currency = currency.String }
+	if reasoningTrace.Valid { e.ReasoningTrace = reasoningTrace.String }
+	if decisionSource.Valid { e.DecisionSource = decisionSource.String }
+	if approver.Valid { e.Approver = approver.String }
+
+	if len(resultJson) > 0 { json.Unmarshal(resultJson, &e.Result) }
+	if len(tagsJson) > 0 { json.Unmarshal(tagsJson, &e.Tags) }
+	if len(refsJson) > 0 && string(refsJson) != "null" {
+		json.Unmarshal(refsJson, &e.References)
+	}
+
+	return e, true
+}
+
+func (s *PgAuditStore) List(customerID string) ([]AuditEntry, error) {
+	return s.list(customerID, nil)
+}
+
+// ListWithAnchors filters the customer's audit events by regulatory_anchor
+// using OR semantics: any audit row whose anchor set overlaps with ANY of
+// the requested anchors matches. Empty `anchors` collapses to the existing
+// `List(customerID)` behavior. The GIN index in migration 000025 makes the
+// PostgreSQL `&&` array-overlap operator O(log N).
+//
+// OR semantics rationale: regulator export use case is "give me everything
+// under article 12 OR article 14 OR DORA 17" — auditors want the union, not
+// the (almost-always-empty) intersection. Locked per Tuesday standup.
+func (s *PgAuditStore) ListWithAnchors(customerID string, anchors []string) ([]AuditEntry, error) {
+	if len(anchors) == 0 {
+		return s.List(customerID)
+	}
+	return s.list(customerID, anchors)
+}
+
+// list is the shared underlying query. `anchors == nil` means "no anchor
+// filter"; otherwise applies the `&&` overlap test with the provided set.
+func (s *PgAuditStore) list(customerID string, anchors []string) ([]AuditEntry, error) {
+	var rows *sql.Rows
+	var err error
+	if anchors == nil {
+		rows, err = s.db.Query(`
+			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, created_at
+			FROM audit_events WHERE customer_id = $1
+			ORDER BY created_at DESC LIMIT 100
+		`, customerID)
+	} else {
+		rows, err = s.db.Query(`
+			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, created_at
+			FROM audit_events
+			WHERE customer_id = $1 AND regulatory_anchor && $2
+			ORDER BY created_at DESC LIMIT 100
+		`, customerID, pq.Array(anchors))
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		var resultJson, tagsJson, refsJson []byte
+		var t time.Time
+		var amount sql.NullFloat64
+		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver sql.NullString
+		var regAnchor pq.StringArray
+
+		err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &t)
+		if err != nil {
+			continue
+		}
+
+		e.Timestamp = t.Format(time.RFC3339)
+		if scannedCustomerID.Valid { e.CustomerID = scannedCustomerID.String }
+		if workspaceID.Valid { e.WorkspaceID = workspaceID.String }
+		e.RegulatoryAnchor = []string(regAnchor)
+		if chainID.Valid { e.ChainID = chainID.String }
+		if amount.Valid { e.Amount = amount.Float64 }
+		if currency.Valid { e.Currency = currency.String }
+		if reasoningTrace.Valid { e.ReasoningTrace = reasoningTrace.String }
+		if decisionSource.Valid { e.DecisionSource = decisionSource.String }
+		if approver.Valid { e.Approver = approver.String }
+
+		if len(resultJson) > 0 { json.Unmarshal(resultJson, &e.Result) }
+		if len(tagsJson) > 0 { json.Unmarshal(tagsJson, &e.Tags) }
+		if len(refsJson) > 0 && string(refsJson) != "null" {
+			json.Unmarshal(refsJson, &e.References)
+		}
+
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+type KPIs struct {
+	AllowCount        int `json:"allow_count"`
+	DenyCount         int `json:"deny_count"`
+	BlockedCount      int `json:"blocked_count"`
+	RequireHumanCount int `json:"require_human_count"`
+}
+
+type GovernanceStats struct {
+	LayerID   string `json:"layer_id"`
+	UsageCount int    `json:"usage_count"`
+}
+
+// GetGlobalStats returns event-aggregate counts for the customer over the
+// past `days` days. If workspaceID is non-empty, results are scoped to that
+// workspace; empty string means "all workspaces" (back-compat for callers
+// that don't yet know about workspace separation).
+func (s *PgAuditStore) GetGlobalStats(customerID, workspaceID string, days int) (map[string]int, error) {
+	interval := fmt.Sprintf("%d days", days)
+	query := `
+		SELECT event, COUNT(*)
+		FROM audit_events
+		WHERE customer_id = $1 AND created_at >= NOW() - $2::interval`
+	args := []interface{}{customerID, interval}
+	if workspaceID != "" {
+		query += ` AND workspace_id = $3`
+		args = append(args, workspaceID)
+	}
+	query += ` GROUP BY event`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	stats := map[string]int{
+		"allow":   0,
+		"deny":    0,
+		"blocked": 0,
+		"human":   0,
+	}
+	for rows.Next() {
+		var event string
+		var count int
+		if err := rows.Scan(&event, &count); err == nil {
+			switch Event(event) {
+			case EventActionExecuted, EventTokenIssued, EventApproved:
+				stats["allow"] += count
+			case EventRejected:
+				stats["deny"] += count
+			case EventPolicyDenial, EventTokenDenied, EventCircuitTrip, EventIntentDrift, EventAnomaly, EventBlocked:
+				stats["blocked"] += count
+			case EventEscalated:
+				stats["human"] += count
+			}
+		}
+	}
+	return stats, nil
+}
+
+type DailyVolume struct {
+	Date   string `json:"date"`
+	Allow  int    `json:"allow"`
+	Deny   int    `json:"deny"`
+	Human  int    `json:"human"`
+}
+
+// GetDecisionVolume returns the per-hour (days<=1) or per-day (days>1)
+// decision counts. Workspace-scoped if workspaceID is non-empty; else
+// customer-wide.
+func (s *PgAuditStore) GetDecisionVolume(customerID, workspaceID string, days int) ([]DailyVolume, error) {
+	if days <= 1 {
+		query := `
+			SELECT
+				TO_CHAR(created_at, 'HH24:00') as event_hour,
+				event,
+				COUNT(*) as count
+			FROM audit_events
+			WHERE customer_id = $1 AND created_at >= NOW() - INTERVAL '24 hours'`
+		args := []interface{}{customerID}
+		if workspaceID != "" {
+			query += ` AND workspace_id = $2`
+			args = append(args, workspaceID)
+		}
+		query += ` GROUP BY TO_CHAR(created_at, 'HH24:00'), event ORDER BY event_hour ASC`
+		rows, err := s.db.Query(query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+
+		volumeMap := make(map[string]*DailyVolume)
+		for rows.Next() {
+			var hour, event string
+			var count int
+			if err := rows.Scan(&hour, &event, &count); err == nil {
+				if _, ok := volumeMap[hour]; !ok {
+					volumeMap[hour] = &DailyVolume{Date: hour}
+				}
+				switch Event(event) {
+				case EventActionExecuted, EventApproved:
+					volumeMap[hour].Allow += count
+				case EventPolicyDenial, EventRejected, EventBlocked:
+					volumeMap[hour].Deny += count
+				case EventEscalated:
+					volumeMap[hour].Human += count
+				}
+			}
+		}
+
+		var results []DailyVolume
+		now := time.Now()
+		for i := 23; i >= 0; i-- {
+			t := now.Add(time.Duration(-i) * time.Hour)
+			hourStr := t.Format("15:00")
+			if v, ok := volumeMap[hourStr]; ok {
+				results = append(results, *v)
+			} else {
+				results = append(results, DailyVolume{Date: hourStr})
+			}
+		}
+		return results, nil
+	}
+
+	interval := fmt.Sprintf("%d days", days)
+	query := `
+		SELECT
+			DATE(created_at) as event_date,
+			event,
+			COUNT(*) as count
+		FROM audit_events
+		WHERE customer_id = $1 AND created_at >= NOW() - $2::interval`
+	args := []interface{}{customerID, interval}
+	if workspaceID != "" {
+		query += ` AND workspace_id = $3`
+		args = append(args, workspaceID)
+	}
+	query += ` GROUP BY DATE(created_at), event ORDER BY DATE(created_at) ASC`
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	volumeMap := make(map[string]*DailyVolume)
+	for rows.Next() {
+		var date time.Time
+		var event string
+		var count int
+		if err := rows.Scan(&date, &event, &count); err == nil {
+			dateStr := date.Format("2006-01-02")
+			if _, ok := volumeMap[dateStr]; !ok {
+				volumeMap[dateStr] = &DailyVolume{Date: dateStr}
+			}
+			switch Event(event) {
+			case EventActionExecuted, EventApproved:
+				volumeMap[dateStr].Allow += count
+			case EventPolicyDenial, EventRejected, EventBlocked:
+				volumeMap[dateStr].Deny += count
+			case EventEscalated:
+				volumeMap[dateStr].Human += count
+			}
+		}
+	}
+
+	var results []DailyVolume
+	now := time.Now()
+	for i := days - 1; i >= 0; i-- {
+		t := now.AddDate(0, 0, -i)
+		dateStr := t.Format("2006-01-02")
+		if v, ok := volumeMap[dateStr]; ok {
+			results = append(results, *v)
+		} else {
+			results = append(results, DailyVolume{Date: dateStr})
+		}
+	}
+	return results, nil
+}
+
+func (s *PgAuditStore) GetGovernanceStats(customerID string) ([]GovernanceStats, error) {
+	rows, err := s.db.Query(`
+		SELECT event, COUNT(*)
+		FROM audit_events
+		WHERE customer_id = $1
+		GROUP BY event
+	`, customerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	layerMap := map[string]string{
+		string(EventPIIDetected):      "pii",
+		string(EventSecretBlocked):    "secrets",
+		string(EventBlocked):          "injection",
+		"code_blocked":                "code",
+		"exfil_blocked":               "exfil",
+		string(EventCircuitTrip):       "breaker",
+		string(EventControlBlocked):    "breaker",
+		string(EventPolicyDenial):      "policy",
+		string(EventIntentDrift):       "intent",
+		string(EventAnomaly):           "guardrails",
+		string(EventSecurityBlocked):   "guardrails",
+	}
+
+	statsMap := make(map[string]int)
+	for rows.Next() {
+		var event string
+		var count int
+		if err := rows.Scan(&event, &count); err == nil {
+			if layerID, ok := layerMap[event]; ok {
+				statsMap[layerID] += count
+			}
+		}
+	}
+
+	var results []GovernanceStats
+	for id, count := range statsMap {
+		results = append(results, GovernanceStats{
+			LayerID:    id,
+			UsageCount: count,
+		})
+	}
+	return results, nil
+}
+
+// ListAdminAudit returns admin-action audit entries across ALL customers.
+// Used by the internal `/api/admin/audit` endpoint to give Jimmy + Hugo
+// cross-session, cross-customer visibility into admin actions (activates,
+// blocks, ceiling overrides). The standard `/api/audit` filters by JWT
+// customer_id which doesn't work for admin events because they're logged
+// against the *affected* customer, not the admin who performed them.
+//
+// Filters:
+//   - approver: optional email. Empty string = all admins.
+//   - since: lower bound on created_at. Caller defaults to 30d ago.
+//   - limit: clamped to [1, 500], defaults to 100.
+//
+// Selects decision_source = 'admin' rows only. Ordered newest first.
+func (s *PgAuditStore) ListAdminAudit(approver string, since time.Time, limit int) ([]AuditEntry, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	if limit > 500 {
+		limit = 500
+	}
+	rows, err := s.db.Query(`
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, created_at
+		FROM audit_events
+		WHERE decision_source = 'admin'
+		  AND ($1 = '' OR approver = $1)
+		  AND created_at >= $2
+		ORDER BY created_at DESC
+		LIMIT $3
+	`, approver, since, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		var resultJson, tagsJson, refsJson []byte
+		var t time.Time
+		var amount sql.NullFloat64
+		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approverNS sql.NullString
+		var regAnchor pq.StringArray
+		if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approverNS, &regAnchor, &t); err != nil {
+			continue
+		}
+		e.Timestamp = t.Format(time.RFC3339)
+		if scannedCustomerID.Valid {
+			e.CustomerID = scannedCustomerID.String
+		}
+		if workspaceID.Valid {
+			e.WorkspaceID = workspaceID.String
+		}
+		e.RegulatoryAnchor = []string(regAnchor)
+		if chainID.Valid {
+			e.ChainID = chainID.String
+		}
+		if amount.Valid {
+			e.Amount = amount.Float64
+		}
+		if currency.Valid {
+			e.Currency = currency.String
+		}
+		if reasoningTrace.Valid {
+			e.ReasoningTrace = reasoningTrace.String
+		}
+		if decisionSource.Valid {
+			e.DecisionSource = decisionSource.String
+		}
+		if approverNS.Valid {
+			e.Approver = approverNS.String
+		}
+		if len(resultJson) > 0 {
+			json.Unmarshal(resultJson, &e.Result)
+		}
+		if len(tagsJson) > 0 {
+			json.Unmarshal(tagsJson, &e.Tags)
+		}
+		if len(refsJson) > 0 && string(refsJson) != "null" {
+			json.Unmarshal(refsJson, &e.References)
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// GetMonthlyActionCount returns the number of audit events for a customer in the current calendar month.
+// Used for plan-tier action limit enforcement.
+func (s *PgAuditStore) GetMonthlyActionCount(customerID string) (int, error) {
+	var count int
+	err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM audit_events
+		 WHERE customer_id = $1
+		   AND event = $2
+		   AND created_at >= DATE_TRUNC('month', NOW())`,
+		customerID, string(EventActionExecuted),
+	).Scan(&count)
+	return count, err
+}

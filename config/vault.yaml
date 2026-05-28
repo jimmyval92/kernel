@@ -1,0 +1,25 @@
+server:
+  port: 8080
+  dashboard_port: 3000
+  log_level: "info"
+
+targets:
+  swan: "${TARGET_SWAN_URL}"
+  stripe: "${TARGET_STRIPE_URL}"
+  postgres: "${TARGET_POSTGRES_URL}"
+
+circuit_breaker:
+  defaults:
+    error_threshold: 10
+    window_seconds: 300
+    cooldown_seconds: 60
+    rate_limit_hourly: 1000
+
+audit:
+  retention_days: 7
+  output: "file"
+  file_path: "./data/audit.jsonl"
+
+tokens:
+  default_ttl: "30s"
+  store: "memory"

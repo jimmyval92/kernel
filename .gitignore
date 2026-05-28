@@ -1,0 +1,42 @@
+# ─── Secrets & keys (NEVER commit) ───────────────────────────────────────
+# Private keys: the Ed25519 audit signing key + RSA encryption key live in
+# tmp/. The matching *-pub.pem public keys are safe to share, so we re-include
+# them explicitly below.
+tmp/
+*.pem
+!*-pub.pem
+*.key
+
+# Demo / agent API keys stashed by the make demo-* flow.
+demo-*-api-key.txt
+demo-*-key.txt
+
+# Environment files — keep only the committed-safe example template.
+.env
+.env.*
+!.env.example
+
+# ─── Runtime / generated data ────────────────────────────────────────────
+vault-audit-history.json
+data/
+*.jsonl
+
+# ─── Go build artifacts ──────────────────────────────────────────────────
+/proxy
+/main
+*.exe
+*.test
+*.out
+coverage.*
+
+# ─── OS / editor cruft ───────────────────────────────────────────────────
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# ─── Per-developer agent config (each agent has its own local settings) ──
+# settings.local.json is personal permission allowlists — committing it would
+# collide with SSE-BE / SSE-FE / Red's own local config. Backups never commit.
+.claude/settings.local.json
+.claude/*.bak

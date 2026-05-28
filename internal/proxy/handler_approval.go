@@ -1,0 +1,287 @@
+package proxy
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/onkernel/kernel/internal/approval"
+	"github.com/onkernel/kernel/internal/audit"
+	"github.com/onkernel/kernel/internal/auth"
+)
+
+func (h *ProxyHandler) HandleListApprovals(w http.ResponseWriter, r *http.Request) {
+	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
+
+	list := h.ApprovalStore.ListPending(customerID)
+	if list == nil {
+		list = []*approval.Request{}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(list)
+}
+
+func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Request) {
+	claims, ok := h.requireJWT(w, r)
+	if !ok {
+		return
+	}
+
+	var input struct {
+		ID       string `json:"id"`
+		Approved bool   `json:"approved"`
+		Reason   string `json:"reason"`
+	}
+
+	if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+		// Fallback to query params for legacy compatibility
+		input.ID = r.URL.Query().Get("id")
+		input.Approved = r.URL.Query().Get("decision") == "approve"
+		input.Reason = r.URL.Query().Get("reason")
+	}
+
+	if input.ID == "" {
+		http.Error(w, "ID required", http.StatusBadRequest)
+		return
+	}
+
+	if !input.Approved && input.Reason == "" {
+		http.Error(w, "Reason is required for rejection", http.StatusBadRequest)
+		return
+	}
+
+	req, ok := h.ApprovalStore.Get(input.ID)
+	if !ok {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	// Look up the agent's workspace_id so the resolution audit row carries
+	// the same workspace as the original escalation event. Without this, the
+	// approved/rejected rows have workspace_id='' and get DROPPED by the
+	// workspace-filtered /api/audit endpoint — making the dashboard show
+	// the chain stuck at REQUIRE_HUMAN forever. Single ListByCustomer call;
+	// the customer's agent count is small (sandbox cap = 5). The pending
+	// approval doesn't persist workspace_id today (no column on
+	// pending_approvals — task #6); this lookup is the workaround.
+	workspaceID := ""
+	for _, a := range h.AgentStore.ListByCustomer(req.CustomerID) {
+		if a.ID == req.AgentID {
+			workspaceID = a.WorkspaceID
+			break
+		}
+	}
+
+	if input.Approved {
+		// Record usage now that it's approved by human
+		h.ControlStore.RecordAction(req.AgentID, req.Action, req.Scope.Amount)
+
+		t := h.TokenStore.CreateToken(req.AgentID, req.Scope, 60*time.Second)
+		if _, ok := h.ApprovalStore.Finalise(input.ID, true, t.ID); !ok {
+			http.Error(w, "Failed to finalise approval", http.StatusInternalServerError)
+			return
+		}
+
+		audit.Log(audit.AuditEntry{
+			Event:            audit.EventApproved,
+			ChainID:          req.ChainID,
+			AgentID:          req.AgentID,
+			CustomerID:       req.CustomerID,
+			WorkspaceID:      workspaceID,
+			Action:           req.Action,
+			Amount:           req.Scope.Amount,
+			Currency:         req.Scope.Currency,
+			Result:           fmt.Sprintf("token_id: %s", t.ID),
+			DecisionSource:   "manual",
+			Approver:         claims.Email,
+			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
+		})
+	} else {
+		if _, ok := h.ApprovalStore.Finalise(input.ID, false, ""); !ok {
+			http.Error(w, "Failed to finalise rejection", http.StatusInternalServerError)
+			return
+		}
+
+		audit.Log(audit.AuditEntry{
+			Event:            audit.EventRejected,
+			ChainID:          req.ChainID,
+			AgentID:          req.AgentID,
+			CustomerID:       req.CustomerID,
+			WorkspaceID:      workspaceID,
+			Action:           req.Action,
+			Result:           fmt.Sprintf("reason: %s", input.Reason),
+			DecisionSource:   "manual",
+			Approver:         claims.Email,
+			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
+		})
+		json.NewEncoder(w).Encode(map[string]string{"status": "denied", "reason": input.Reason})
+	}
+}
+
+// HandleGetAuditLog handles GET /v1/audit/{id}
+func (h *ProxyHandler) HandleGetAuditLog(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	if id == "" {
+		http.Error(w, "ID required", http.StatusBadRequest)
+		return
+	}
+
+	entry, ok := audit.GetByID(id)
+	if !ok {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(entry)
+}
+
+// HandleGetApproval handles GET /v1/approvals/{id} for HITL polling
+func (h *ProxyHandler) HandleGetApproval(w http.ResponseWriter, r *http.Request) {
+	// Extract approval ID from URL path: /v1/approvals/{id}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/approvals/"), "/")
+	id := parts[0]
+	if id == "" {
+		http.Error(w, "Missing approval ID", http.StatusBadRequest)
+		return
+	}
+
+	req, ok := h.ApprovalStore.Get(id)
+	if !ok {
+		http.Error(w, "Approval not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	switch req.Status {
+	case "approved":
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "approved",
+			"decision": "approved",
+			"token_id": req.TokenID,
+			"result":   map[string]string{"message": "Human supervisor approved the action."},
+		})
+	case "denied":
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "denied",
+			"decision": "denied",
+			"note":     "Human supervisor denied the action.",
+		})
+	case "expired":
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "expired",
+			"decision": "expired",
+		})
+	default: // pending
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status": "pending",
+		})
+	}
+}
+
+// HandleListAudit returns audit entries for the authenticated customer.
+// Optional repeated query param `regulatory_anchor=<slug>` filters via OR
+// semantics — an audit row matches if its `regulatory_anchor` set overlaps
+// with ANY of the requested anchors. Backed by the GIN index on
+// `audit_events.regulatory_anchor` (migration 000025) so cost is O(log N).
+//
+// Example:
+//   GET /api/audit?regulatory_anchor=eu-ai-act:art-14&regulatory_anchor=gdpr:art-32
+//   → rows tagged with EITHER article 14 OR article 32 (or both).
+//
+// OR semantics is the regulator export use case: "give me everything under
+// these articles." Intersection (AND) is almost always empty and was not
+// requested for v1.
+func (h *ProxyHandler) HandleListAudit(w http.ResponseWriter, r *http.Request) {
+	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
+	w.Header().Set("Content-Type", "application/json")
+
+	anchors := r.URL.Query()["regulatory_anchor"]
+	var (
+		entries []audit.AuditEntry
+		err     error
+	)
+	if len(anchors) > 0 {
+		entries, err = h.AuditStore.ListWithAnchors(customerID, anchors)
+	} else {
+		entries, err = h.AuditStore.List(customerID)
+	}
+	if err != nil {
+		http.Error(w, "Failed to list audit", http.StatusInternalServerError)
+		return
+	}
+	if entries == nil {
+		entries = []audit.AuditEntry{}
+	}
+	// Workspace filter (same shape as HandleListAgents / HandleListPolicies).
+	// Header absent → return all; "sandbox"|"prod" → filter by that
+	// workspace's id. Audit rows pre-2026-05-24 may have NULL workspace_id
+	// (backfilled by migration 000015 but legacy rows can still be empty);
+	// those drop out of any kind-specific filter, which is the intended
+	// behaviour — operator wanting "show everything" omits the header.
+	if kind := r.Header.Get("X-Workspace-Kind"); kind == "sandbox" || kind == "prod" {
+		wantWS := h.CustomerStore.WorkspaceID(customerID, kind)
+		filtered := make([]audit.AuditEntry, 0, len(entries))
+		for _, e := range entries {
+			if e.WorkspaceID == wantWS {
+				filtered = append(filtered, e)
+			}
+		}
+		entries = filtered
+	}
+	json.NewEncoder(w).Encode(entries)
+}
+
+// HandleToggleAuditTag toggles a tag on an audit entry
+func (h *ProxyHandler) HandleToggleAuditTag(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	tag := r.URL.Query().Get("tag")
+	h.AuditStore.ToggleTag(id, tag)
+	w.WriteHeader(http.StatusOK)
+}
+
+func (h *ProxyHandler) HandleGetApprovalStatus(w http.ResponseWriter, r *http.Request) {
+	// Extract approval ID from URL path: /v1/approvals/{id}
+	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/approvals/"), "/")
+	id := parts[0]
+	if id == "" {
+		http.Error(w, "Missing approval ID", http.StatusBadRequest)
+		return
+	}
+
+	req, ok := h.ApprovalStore.Get(id)
+	if !ok {
+		http.Error(w, "Approval not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+
+	switch req.Status {
+	case "approved":
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "approved",
+			"decision": "approved",
+			"token_id": req.TokenID,
+			"result":   map[string]string{"message": "Human supervisor approved the action."},
+		})
+	case "denied":
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "denied",
+			"decision": "denied",
+			"note":     "Human supervisor denied the action.",
+		})
+	case "expired":
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status":   "expired",
+			"decision": "expired",
+		})
+	default: // pending
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"status": "pending",
+		})
+	}
+}

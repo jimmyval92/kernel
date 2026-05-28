@@ -1,0 +1,19 @@
+{
+  "name": "kernel-examples-typescript",
+  "version": "0.0.1",
+  "description": "TypeScript example agents for the Kernel SDK. Not published.",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun run basic_openai_agent.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "onkernel": "file:../../../../../../../js",
+    "openai": "^4.62.0"
+  },
+  "devDependencies": {
+    "@types/node": "^25.8.0",
+    "typescript": "^5.5.0"
+  }
+}

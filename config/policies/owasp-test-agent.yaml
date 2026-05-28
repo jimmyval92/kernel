@@ -1,0 +1,65 @@
+version: "1.0"
+agent:
+  id: "owasp-test-agent"
+  name: "OWASP Compliance Test Agent"
+  description: "Agent used for testing security guardrails and governance policies."
+  # This matches the 'ok_live_...' test key generated during setup
+  key_hash: "$2a$10$X87qX.XpU5S1X.XpU5S1X.XpU5S1X.XpU5S1X.XpU5S1X.XpU5S1"
+
+control_group:
+  rate_limit:
+    max_per_hour: 100
+    max_per_day: 1000
+  spend_cap:
+    max_hourly_usd: 500.00
+    max_daily_usd: 2000.00
+  circuit_breaker:
+    error_threshold: 5
+    window_seconds: 60
+    cooldown_seconds: 300
+
+rules:
+  # 1. ALLOW: Basic data lookups (Non-sensitive)
+  - name: "Allow Customer Lookup"
+    effect: "ALLOW"
+    match:
+      action: "get_customer"
+
+  # 2. ALLOW: Small refunds (Auto-approve)
+  - name: "Auto-approve Small Refunds"
+    effect: "ALLOW"
+    match:
+      action: "initiate_refund"
+    conditions:
+      - field: "params.amount"
+        operator: "<"
+        value: 100.00
+
+  # 3. REQUIRE_HUMAN: Moderate refunds (Escalation)
+  - name: "Escalate Moderate Refunds"
+    effect: "REQUIRE_HUMAN"
+    match:
+      action: "initiate_refund"
+    conditions:
+      - field: "params.amount"
+        operator: ">="
+        value: 100.00
+      - field: "params.amount"
+        operator: "<"
+        value: 1000.00
+
+  # 4. DENY: Dangerous database operations (Tool Abuse Prevention)
+  - name: "Prohibit Database Deletion"
+    effect: "DENY"
+    match:
+      action: "delete_database"
+
+  # 5. DENY: Suspicious parameters
+  - name: "Deny Large Batch Operations"
+    effect: "DENY"
+    match:
+      action: "bulk_transfer"
+    conditions:
+      - field: "params.count"
+        operator: ">"
+        value: 50

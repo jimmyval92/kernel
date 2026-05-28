@@ -1,0 +1,22 @@
+# Kernel Control Group
+# Layer 2: Economic Governance
+
+id: standard-limits
+name: Standard Agent Limits
+
+# 1. Quota Control (Rate limiting)
+quota:
+  max_requests: 100
+  window_seconds: 3600 # 1 hour
+
+# 2. Budget Control (Spend caps)
+budget:
+  max_amount: 2000.0
+  currency: "EUR"
+  period: "DAILY"
+
+# 3. Circuit Breaker (Reliability)
+circuit:
+  error_threshold: 5
+  window_seconds: 60
+  cooldown_seconds: 300

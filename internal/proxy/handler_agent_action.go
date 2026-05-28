@@ -1,0 +1,714 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+
+	"encoding/base64"
+	"log/slog"
+
+	"github.com/onkernel/kernel/internal/audit"
+	"github.com/onkernel/kernel/internal/crypto"
+	"github.com/onkernel/kernel/internal/identity"
+	"github.com/onkernel/kernel/internal/intent"
+	"github.com/onkernel/kernel/internal/plan"
+	"github.com/onkernel/kernel/internal/policy"
+	"github.com/onkernel/kernel/internal/scanner"
+	"github.com/onkernel/kernel/internal/session"
+	"github.com/onkernel/kernel/internal/token"
+)
+
+// HandleAgentAction is the unified endpoint: POST /v1/agent-action
+// It collapses session creation, policy evaluation, scanning, intent drift,
+// token issuance, and webhook execution into a single atomic request, structured in 3 evaluation layers.
+func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request) {
+	startTime := time.Now()
+	apiKey := extractAuth(r)
+	sessionIntent := r.Header.Get("X-Session-Intent")
+	sessionID := r.Header.Get("X-Session-Id")
+	// W1.11 — propagate the policy's regulatory_refs onto every audit entry
+	// emitted from this request once a policy is in scope. Nil before policy
+	// resolution; assigned to pol.RegulatoryRefs after Layer 3. Audit entries
+	// emitted BEFORE policy resolution (auth failure, plan-limit denial)
+	// carry no anchors — those events aren't tied to a specific policy's
+	// regulatory framing.
+	var policyAnchors []string
+
+	// 1. Authentication (valid API key required)
+	agent, err := h.AgentStore.Authenticate(apiKey)
+	if err != nil {
+		audit.Log(audit.AuditEntry{Event: audit.EventTokenDenied, Result: err.Error()})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Unauthorised"})
+		return
+	}
+
+	// 2. Parse Body
+	var req AgentActionRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Invalid request body"})
+		return
+	}
+
+	// 1a. Plan Enforcement: atomically check + increment the workspace's
+	// monthly action counter. The deny boundary is the tier's HardActionCeiling
+	// (Sandbox cap = ceiling = 5k; Pro cap = 50k, ceiling = 150k with overage
+	// between; Enterprise unlimited). On denial we emit either
+	// EventPlanLimitExceeded (cap exhaustion, upgrade-to-Pro signal) or
+	// EventPlanCeilingHit (Pro hit the wall, upgrade-to-Enterprise signal).
+	cust, custErr := h.CustomerStore.GetCustomer(agent.CustomerID)
+	if custErr != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Failed to retrieve customer"})
+		return
+	}
+	// Admin fast-fail: a blocked customer's requests die here, before any
+	// quota or policy check. The admin endpoints flip this bit; the audit
+	// trail captures who did it and when.
+	if cust.Blocked {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID,
+			Action: req.Action,
+			Result: "customer is blocked (admin action)",
+			Tags:   []string{"admin", "blocked"},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Customer account blocked"})
+		return
+	}
+	// Resolve workspace_id with a fallback to the customer's prod workspace
+	// for legacy agents predating B3 wiring. The fallback goes away in PR3
+	// when workspace_id flips to NOT NULL.
+	workspaceID := agent.WorkspaceID
+	if workspaceID == "" {
+		workspaceID = h.CustomerStore.WorkspaceID(agent.CustomerID, "prod")
+	}
+	usage, planErr := h.PlanManager.CheckActionAllowedWithOverride(r.Context(), workspaceID, cust.PlanTier, cust.ActionCeilingOverride)
+	if pe, ok := plan.IsPlanLimit(planErr); ok {
+		event := audit.EventPlanLimitExceeded
+		if pe.CeilingHit {
+			event = audit.EventPlanCeilingHit
+		}
+		audit.Log(audit.AuditEntry{
+			Event: event, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+			Action: req.Action,
+			Result: pe.Error(),
+			Tags:   []string{"plan_limit", string(pe.Tier)},
+		})
+		if pe.CeilingHit {
+			WritePlanCeilingHit(w, pe.Tier, pe.Current, pe.Cap)
+		} else {
+			WritePlanLimitExceeded(w, pe.Limit, pe.Tier, pe.Current, pe.Cap)
+		}
+		return
+	}
+	if planErr != nil {
+		slog.Warn("CheckActionAllowed unexpected error", "error", planErr, "workspace_id", workspaceID)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Internal error during plan check"})
+		return
+	}
+	// Soft-warning crossing: emit Warning header + audit exactly once. The
+	// usage struct sets CrossedSoftWarning true only on the increment that
+	// took the counter from <threshold to >=threshold, so subsequent requests
+	// in the same period don't spam.
+	if usage.CrossedSoftWarning {
+		warning := NewSoftWarning(usage.Limit, usage.NewValue, usage.SoftWarningCap)
+		WriteWarningHeader(w, warning)
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventPlanSoftWarning, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+			Action: req.Action,
+			Result: warning.Message,
+			Tags:   []string{"soft_warning"},
+		})
+	}
+
+	// 1b. Chain ID: Use provided CallingContext or Header or generate new one
+	chainID := sessionID
+	if req.CallingContext != nil && req.CallingContext.SessionID != "" {
+		chainID = req.CallingContext.SessionID
+	}
+	if chainID == "" {
+		chainID = uuid.New().String()
+	}
+
+	// 1c. Get Governance Layers (GR -> CG -> Policy)
+	policies := h.Engine.GetPoliciesForAgent(agent.ID)
+	if len(policies) == 0 {
+		audit.Log(audit.AuditEntry{
+			Event:      "policy_denied",
+			ChainID:    chainID,
+			AgentID:    agent.ID,
+			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action:     req.Action,
+			Result:     "Agent has no policies attached. Execution blocked — all agents must have at least one governing policy.",
+			Tags:       []string{"no_policy", "blocked"},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{
+			Status: "blocked",
+			Reason: "No policies attached to this agent. Attach a policy via Governance Explorer before executing actions.",
+		})
+		return
+	}
+	pol := policies[0] // Use first policy for Layer 1 & 2 legacy lookups
+	policyAnchors = pol.RegulatoryRefs // W1.11 — anchors now in scope for all downstream audit events
+
+	// Audit: Authentication
+	audit.Log(audit.AuditEntry{
+		Event:   "auth_verified",
+		ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Action: req.Action,
+		Result:  "Agent authentication and API Key validation passed.",
+	})
+
+	// --- LAYER 1: GUARDRAILS (Security) ---
+	//
+	// W1.10 — UNION semantics with the customer's default guardrail. The
+	// homepage claims scanners "cannot be configured away"; that's only true
+	// if EVERY request runs the default scanner set regardless of what the
+	// policy attached. The default guardrail (`kernel_default_<customer_id>`)
+	// is created at customer signup (`customer.Store.CreateCustomer`) and
+	// backfilled for existing customers by migration 000024. The policy save
+	// hook (`policy.PgPolicyStore.SavePolicy`) auto-attaches the default when
+	// no explicit guardrail is set. This block is the eval-time
+	// defense-in-depth: even if a policy somehow has GuardrailID="" (legacy
+	// row, racy insert), the default scanners still run.
+	//
+	// Union math: a scanner type is enabled if EITHER the default OR the
+	// explicit guardrail has it enabled. The default has all 5 enabled, so
+	// in practice every request runs the full canonical set; an explicit
+	// guardrail can only ADD configuration (sensitivity, patterns), never
+	// disable a scanner.
+	defaultGR := h.Engine.GetGuardrail(h.CustomerStore.DefaultGuardrailID(agent.CustomerID))
+	var explicitGR *policy.GuardrailSet
+	if pol != nil && pol.GuardrailID != "" && pol.GuardrailID != h.CustomerStore.DefaultGuardrailID(agent.CustomerID) {
+		explicitGR = h.Engine.GetGuardrail(pol.GuardrailID)
+	}
+	if defaultGR != nil || explicitGR != nil {
+		secretsOn := scannerEnabled(defaultGR, explicitGR, "secrets")
+		piiOn := scannerEnabled(defaultGR, explicitGR, "pii")
+		injectionOn := scannerEnabled(defaultGR, explicitGR, "injection")
+
+		rawSecrets, rawPIIs, rawInjections := scanner.AnalyzeParams(req.Params, "")
+
+		if secretsOn && len(rawSecrets) > 0 {
+			h.respondSecurityBlock(w, chainID, agent, req.Action, "secrets", rawSecrets, policyAnchors)
+			return
+		}
+		if piiOn && len(rawPIIs) > 0 {
+			h.respondSecurityBlock(w, chainID, agent, req.Action, "pii", rawPIIs, policyAnchors)
+			return
+		}
+		if injectionOn && len(rawInjections) > 0 {
+			h.respondSecurityBlock(w, chainID, agent, req.Action, "injection", rawInjections, policyAnchors)
+			return
+		}
+
+		// Audit: Guardrails
+		audit.Log(audit.AuditEntry{
+			Event:   "guardrails_checked",
+			ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Action: req.Action,
+			Result: "Guardrail scanners (PII, Secrets, Injection) executed via UNION(default, explicit). 0 violations found.",
+		})
+	}
+
+	// --- LAYER 2: CONTROL GROUPS (Economics) ---
+	if pol != nil && pol.ControlID != "" {
+		cg := h.Engine.GetControlGroup(pol.ControlID)
+		if cg != nil {
+			if ok, err := h.ControlStore.CheckLimits(agent.ID, cg); !ok {
+				h.respondControlBlock(w, chainID, agent, req.Action, err.Error(), policyAnchors)
+				return
+			}
+
+			// Audit: Controls
+			audit.Log(audit.AuditEntry{
+				Event:   "controls_checked",
+				ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Action: req.Action,
+				Result:  "Control Group economics checked. Limits and quotas are within bounds.",
+			})
+		}
+	}
+
+	// 4. Session Handling
+	var sess *session.Session
+	var active bool
+
+	if sessionID != "" {
+		// Use existing session
+		sess, active = h.SessionStore.GetActiveSession(sessionID)
+		if !active || sess.AgentID != agent.ID {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Session expired or invalid"})
+			return
+		}
+	} else {
+		// Legacy/Atomic mode: Create a fresh session for this single action
+		intentKey := sessionIntent
+		if _, ok := intent.Taxonomy[intentKey]; !ok {
+			intentKey = inferIntentFromAction(req.Action)
+		}
+		if intentKey == "" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Could not determine session intent. Provide X-Session-Intent header."})
+			return
+		}
+
+		sess = h.SessionStore.CreateSession(chainID, agent.ID, intentKey, 60*time.Minute)
+		audit.Log(audit.AuditEntry{
+			Event:      "session_created",
+			ChainID:    sess.ID,
+			AgentID:    agent.ID,
+			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Result:     fmt.Sprintf("session_id: %s, intent: %s (Auto-created)", sess.ID, sess.Intent),
+		})
+	}
+
+	// ==========================================
+	// LAYER 2: CONTROL GROUP (Semi-Mutable)
+	// Evaluation: PASS or DENY. Triggers CIRCUIT_OPEN.
+	// ==========================================
+
+	breaker := h.CircuitManager.GetBreaker(agent.ID)
+
+	// Circuit Breaker (error threshold + short-term velocity)
+	if ok, msg := breaker.Check(); !ok {
+		audit.Log(audit.AuditEntry{Event: audit.EventCircuitTrip, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Result: msg})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable) // Circuit open
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: msg})
+		return
+	}
+
+	// Extract amount for Spend Caps
+	amount := 0.0
+	if a, ok := req.Params["amount"]; ok {
+		switch v := a.(type) {
+		case float64:
+			amount = v
+		case int:
+			amount = float64(v)
+		}
+	}
+	currency := ""
+	if c, ok := req.Params["currency"]; ok {
+		currency, _ = c.(string)
+	}
+
+	// 3. Policy Enforcement — agent must have at least one policy
+	pols := h.Engine.GetPoliciesForAgent(agent.ID)
+	if len(pols) == 0 {
+		audit.Log(audit.AuditEntry{
+			Event: "policy_denied", ChainID: chainID, AgentID: agent.ID,
+			Action: req.Action, Result: "Agent has no policies attached. Execution blocked.",
+			Tags: []string{"no_policy", "blocked"},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "No policies attached to this agent."})
+		return
+	}
+	p := pols[0]
+
+	// 3b. Control Group Check
+	if p != nil && p.ControlID != "" {
+		cg := h.Engine.GetControlGroup(p.ControlID)
+		if cg != nil {
+			if ok, err := h.ControlStore.CheckLimits(agent.ID, cg); !ok {
+				audit.Log(audit.AuditEntry{
+					Event: "blocked", ChainID: chainID, AgentID: agent.ID,
+					Action: req.Action, Result: fmt.Sprintf("Control Group Block: %s", err.Error()),
+					Tags: []string{"control_failure"},
+				})
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusTooManyRequests)
+				json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: err.Error()})
+				return
+			}
+		}
+	}
+
+	// Record action attempt against short-term breaker
+	breaker.RecordRequest()
+
+	// Layer 3 evaluation starts here...
+
+	// ==========================================
+	// LAYER 3: POLICIES (Customer Controls within bounds)
+	// Evaluation: ALLOW, DENY, or REQUIRE_HUMAN
+	// ==========================================
+
+	// 6. Intent Enforcement Mode (Strict Scope restrictions -> DENY)
+	ok2, driftMsg := intent.EvaluateDrift(sess.Intent, req.Action, req.Target)
+	if !ok2 {
+		audit.Log(audit.AuditEntry{
+			Event: "intent_drift", ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action: req.Action, Result: driftMsg, Tags: []string{"suspicious"},
+		})
+		audit.Log(audit.AuditEntry{
+			Event: "anomaly_detected", ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action: req.Action, Tags: []string{"suspicious"},
+			Result: fmt.Sprintf("severity: MEDIUM, reason: Agent drifted from session intent %s", sess.Intent),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{
+			Status: "blocked", Reason: "Action drifts from declared session intent",
+			Violations: []string{driftMsg},
+		})
+		return
+	}
+
+	// 8. Policy Evaluation (Action allowlists, amount thresholds, custom rules)
+	policyRes, err := h.Engine.Evaluate(r.Context(), agent.ID, req.Action, req.Params)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Internal policy engine error"})
+		return
+	}
+
+	// 8b. A2A Permission Intersection (evaluate Caller's policy if this is a delegated chain)
+	if req.CallingContext != nil && req.CallingContext.CallerAgentID != "" {
+		callerRes, err := h.Engine.Evaluate(r.Context(), req.CallingContext.CallerAgentID, req.Action, req.Params)
+		if err == nil && callerRes != nil {
+			// Intersection Logic: DENY > REQUIRE_HUMAN > ALLOW
+			if !callerRes.Approved {
+				// Caller explicitly denied, override callee
+				policyRes = callerRes
+				policyRes.DenialReason = fmt.Sprintf("[A2A Caller Denied] %s", callerRes.DenialReason)
+			} else if callerRes.Verdict == "REQUIRE_HUMAN" && policyRes.Approved {
+				// Caller requires human, callee allowed -> elevate to REQUIRE_HUMAN
+				policyRes.Verdict = "REQUIRE_HUMAN"
+				policyRes.Approved = false
+				policyRes.DenialReason = "[A2A Caller Escalation] Caller policy demands human approval for this delegated action."
+			}
+		}
+	}
+
+	// 8a. Evaluate Counterfactual Alternatives
+	var evaluatedAlts []map[string]interface{}
+	if len(req.Alternatives) > 0 {
+		for _, alt := range req.Alternatives {
+			altRes, _ := h.Engine.Evaluate(r.Context(), agent.ID, alt.Action, alt.Params)
+			evaluatedAlts = append(evaluatedAlts, map[string]interface{}{
+				"action":         alt.Action,
+				"reason":         alt.Reason,
+				"would_approve":  altRes != nil && altRes.Approved,
+				"requires_human": altRes != nil && altRes.Verdict == "REQUIRE_HUMAN",
+			})
+		}
+	}
+
+	audit.Log(audit.AuditEntry{
+		Event:   "policy_evaluated",
+		ChainID: chainID,
+		AgentID: agent.ID,
+		CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+		Action:  req.Action,
+		Result:  "Governance Policy: Evaluation successful.",
+	})
+
+	scope := token.Scope{
+		ChainID: chainID, Action: req.Action, Target: req.Target,
+		Amount: amount, Currency: currency, Params: req.Params,
+	}
+
+	// 9. Policy Denied
+	if !policyRes.Approved {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventTokenDenied, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action: req.Action, Amount: amount, Currency: currency,
+			ReasoningTrace: req.ReasoningTrace, Result: policyRes.DenialReason,
+			Alternatives: evaluatedAlts,
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{
+			Status: "denied", Reason: "Policy evaluation failed",
+			Violations: []string{policyRes.DenialReason},
+		})
+		return
+	}
+
+	// 10. HITL Escalation
+	if policyRes.Verdict == "REQUIRE_HUMAN" {
+		// Plan enforcement: pending-approvals queue cap (503 per spec §2.3,
+		// retry-able as humans drain the queue). Sandbox caps at 10;
+		// Pro/Enterprise unlimited (limit value == 0 → skip check).
+		planLimits := h.PlanManager.LimitsFor(cust.PlanTier)
+		if planLimits.MaxPendingApprovals > 0 {
+			pendingNow := len(h.ApprovalStore.ListPending(agent.CustomerID))
+			if pendingNow >= planLimits.MaxPendingApprovals {
+				audit.Log(audit.AuditEntry{
+					Event: audit.EventPlanLimitExceeded, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+					Action: req.Action,
+					Result: fmt.Sprintf("pending approvals queue full: %d/%d on %s tier", pendingNow, planLimits.MaxPendingApprovals, cust.PlanTier),
+					Tags:   []string{"plan_limit", "approvals", string(cust.PlanTier)},
+				})
+				WritePlanApprovalLimit(w, cust.PlanTier, pendingNow, planLimits.MaxPendingApprovals)
+				return
+			}
+		}
+		pending := h.ApprovalStore.CreatePending(agent.CustomerID, agent.ID, req.Action, scope, 48*time.Hour, chainID, policyAnchors)
+
+		// 10b. Dispatch Notification (Non-blocking). W1.9-F — orchestrator
+		// fans out legacy webhook + legacy slack incoming-webhook + NEW
+		// Slack Block Kit (if integration enabled). See handler_slack_dispatch.go.
+		// TODO(per-policy-channel): currently dispatches every REQUIRE_HUMAN to
+		// customer_integrations.default_channel_id. When the first customer asks
+		// for per-policy routing, add `policies.notify_channel_id VARCHAR(64) NULL`
+		// and override the channel here when set. See ADR-0001.
+		go h.dispatchRequireHumanNotifications(r.Context(), agent.CustomerID, agent, pending)
+
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventEscalated, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action: req.Action, Amount: amount, Currency: currency,
+			Result:         fmt.Sprintf("approval_required: id %s", pending.ID),
+			ReasoningTrace: req.ReasoningTrace, Alternatives: evaluatedAlts,
+			DurationMs:     time.Since(startTime).Milliseconds(),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(AgentActionResponse{
+			Status:     "pending_approval",
+			ApprovalID: pending.ID,
+			Message:    "Amount exceeds auto-approval threshold. Manual confirmation required.",
+		})
+		return
+	}
+
+	// 11. Auto-approved: Issue token + execute webhook in one shot
+
+	// Record usage now that we know it's allowed
+	h.ControlStore.RecordAction(agent.ID, req.Action, amount)
+
+	tok := h.TokenStore.CreateToken(agent.ID, scope, 30*time.Second)
+	audit.Log(audit.AuditEntry{
+		Event: audit.EventTokenIssued, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+		Action: req.Action, Amount: amount, Currency: currency,
+		ReasoningTrace: req.ReasoningTrace, Result: fmt.Sprintf("token_id: %s", tok.ID),
+		Alternatives: evaluatedAlts,
+		DurationMs:   time.Since(startTime).Milliseconds(),
+	})
+
+	// Overage tagging: any successful executed-action under Pro tier overage
+	// (between cap and ceiling) carries the metered_overage tag so billing can
+	// sum it for the customer's monthly invoice. Empty for non-overage tiers.
+	executedTags := []string{}
+	if usage != nil && usage.InOverage {
+		executedTags = append(executedTags, "metered_overage")
+	}
+
+	// 12. Forward to target webhook
+	resolved, resolveErr := h.resolveTarget(agent.CustomerID, req.Target)
+	if resolveErr != nil {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventActionExecuted, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action: req.Action, Amount: amount, Currency: currency,
+			Result: "executed (no webhook configured, action approved)",
+			Tags:   executedTags,
+		})
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(AgentActionResponse{
+			Status:  "executed",
+			TokenID: tok.ID,
+			Result:  map[string]interface{}{"message": "Action approved and executed.", "token_id": tok.ID},
+		})
+		return
+	}
+
+	payload, _ := json.Marshal(scope)
+	webhookCtx, webhookCancel := context.WithTimeout(r.Context(), 30*time.Second)
+	defer webhookCancel()
+	resp, err := h.fireWebhook(webhookCtx, resolved, payload)
+	if err != nil || resp.StatusCode >= 400 {
+		h.CircuitManager.GetBreaker(agent.ID).RecordError()
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventPolicyDenial, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+			Action: req.Action, Result: fmt.Sprintf("webhook_failed: %v", err),
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(AgentActionResponse{
+			Status: "blocked", Reason: "Failed to call customer backend",
+		})
+		return
+	}
+
+	defer resp.Body.Close()
+	bodyBytes, _ := io.ReadAll(resp.Body)
+	var resultMap map[string]interface{}
+	json.Unmarshal(bodyBytes, &resultMap)
+
+	h.CircuitManager.GetBreaker(agent.ID).RecordSpend(amount)
+	h.ControlStore.RecordAction(agent.ID, req.Action, amount)
+
+	// Encrypt response if policy requires it
+	if pol.EncryptionEnabled {
+		resultMap = h.encryptResult(resultMap, agent.CustomerID, chainID, agent.ID, req.Action)
+		if resultMap == nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusInternalServerError)
+			json.NewEncoder(w).Encode(AgentActionResponse{
+				Status: "blocked",
+				Reason: "Encryption required but not available. Register a public key for this customer.",
+			})
+			return
+		}
+	}
+
+	logResult, _ := json.Marshal(resultMap)
+	audit.Log(audit.AuditEntry{
+		Event: audit.EventActionExecuted, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+		Action: req.Action, Amount: amount, Currency: currency,
+		Result:     string(logResult),
+		DurationMs: time.Since(startTime).Milliseconds(),
+		Tags:       executedTags,
+	})
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(AgentActionResponse{
+		Status:  "executed",
+		TokenID: tok.ID,
+		Result:  resultMap,
+	})
+}
+
+// inferIntentFromAction maps an action to its taxonomy category
+func inferIntentFromAction(action string) string {
+	for category, cat := range intent.Taxonomy {
+		for _, a := range cat.AllowedActions {
+			if a == action {
+				return category
+			}
+		}
+	}
+	return ""
+}
+
+// scannerEnabled returns true if either guardrail has the given scanner type
+// enabled. UNION semantics per W1.10 — the default guardrail's scanners are
+// always on, and an explicit guardrail can only add to that set, never
+// disable. The `kind` argument is one of "secrets", "pii", "injection",
+// "code_guard", "exfiltration".
+func scannerEnabled(def, explicit *policy.GuardrailSet, kind string) bool {
+	check := func(gr *policy.GuardrailSet) bool {
+		if gr == nil {
+			return false
+		}
+		switch kind {
+		case "secrets":
+			return gr.Scanners.Secrets.Enabled
+		case "pii":
+			return gr.Scanners.PII.Enabled
+		case "injection":
+			return gr.Scanners.Injection.Enabled
+		case "code_guard":
+			return gr.Scanners.CodeGuard.Enabled
+		case "exfiltration":
+			return gr.Scanners.Exfiltration.Enabled
+		}
+		return false
+	}
+	return check(def) || check(explicit)
+}
+
+func (h *ProxyHandler) respondSecurityBlock(w http.ResponseWriter, chainID string, agent *identity.Agent, action string, layer string, violations []scanner.Violation, regulatoryAnchor []string) {
+	event := audit.EventSecurityBlocked
+	switch layer {
+	case "pii":
+		event = audit.EventPIIDetected
+	case "secrets":
+		event = audit.EventSecretBlocked
+	case "injection":
+		event = audit.EventBlocked
+	}
+
+	audit.Log(audit.AuditEntry{
+		Event: event, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: regulatoryAnchor,
+		Action: action, Result: fmt.Sprintf("layer: %s, violations: %v", layer, violations),
+		Tags: []string{"suspicious", layer},
+	})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	json.NewEncoder(w).Encode(AgentActionResponse{
+		Status: "blocked",
+		Reason: fmt.Sprintf("Security violation: %s detected", layer),
+	})
+}
+
+// encryptResult encrypts a webhook result map using the customer's registered public key.
+// Returns nil if encryption is required but cannot be performed (caller must block the response).
+func (h *ProxyHandler) encryptResult(resultMap map[string]interface{}, customerID, chainID, agentID, action string) map[string]interface{} {
+	cust, err := h.CustomerStore.GetCustomer(customerID)
+	if err != nil || cust.PublicKeyPEM == "" {
+		slog.Error("encryption_enabled but no public key registered — blocking response", "customer_id", customerID)
+		return nil
+	}
+
+	pubKey, err := crypto.ParsePublicKeyPEM([]byte(cust.PublicKeyPEM))
+	if err != nil {
+		slog.Error("failed to parse customer public key", "customer_id", customerID, "error", err)
+		return nil
+	}
+
+	resultJSON, err := json.Marshal(resultMap)
+	if err != nil {
+		slog.Error("failed to marshal result for encryption", "error", err)
+		return nil
+	}
+
+	payload, err := crypto.Encrypt(resultJSON, pubKey, cust.PublicKeyID)
+	if err != nil {
+		slog.Error("envelope encryption failed", "error", err)
+		return nil
+	}
+
+	audit.Log(audit.AuditEntry{
+		Event:      audit.EventDataEncrypted,
+		ChainID:    chainID,
+		AgentID:    agentID,
+		CustomerID: customerID,
+		Action:     action,
+		Result:     "Response encrypted with envelope encryption",
+		Tags:       []string{"encryption"},
+	})
+
+	return map[string]interface{}{
+		"encrypted":   true,
+		"ciphertext":  base64.StdEncoding.EncodeToString(payload.Ciphertext),
+		"wrapped_dek": base64.StdEncoding.EncodeToString(payload.WrappedDEK),
+		"key_id":      payload.KeyID,
+		"nonce":       base64.StdEncoding.EncodeToString(payload.Nonce),
+	}
+}
+
+func (h *ProxyHandler) respondControlBlock(w http.ResponseWriter, chainID string, agent *identity.Agent, action string, reason string, regulatoryAnchor []string) {
+	audit.Log(audit.AuditEntry{
+		Event: audit.EventControlBlocked, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: regulatoryAnchor,
+		Action: action, Result: reason,
+		Tags: []string{"economic_governance"},
+	})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusForbidden)
+	json.NewEncoder(w).Encode(AgentActionResponse{
+		Status: "blocked",
+		Reason: reason,
+	})
+}

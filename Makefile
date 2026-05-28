@@ -1,0 +1,466 @@
+.PHONY: run test test-integration lint test1 test2 cleanup stop \
+        gen-audit-key reset-db _kill-db-conns \
+        seed-prod-customer seed-sandbox-customer seed-empty-customer \
+        verify-chain help \
+        demo-help demo-reset demo-activate demo-register-agent \
+        sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
+        demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
+        demo-approve-last demo-reject-last \
+        demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5
+
+DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
+TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
+
+# Maintenance URL — points at the `postgres` database, which always exists.
+# We connect here when we need to operate on a database that has its own
+# open connections (you can't drop a DB you're connected to). Used by
+# reset-db + demo-reset to terminate stragglers before dropping.
+ADMIN_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
+
+# Audit signing key path — written by `make gen-audit-key`, consumed by `make run` env.
+AUDIT_KEY_PATH?=tmp/audit-priv.pem
+AUDIT_PUB_PATH?=tmp/audit-priv-pub.pem
+
+# Default admin allowlist — comma-separated. Override on the command line for demos.
+KERNEL_ADMIN_EMAILS?=dev@onkernel.ai,hugo@onkernel.ai
+
+# Defaults for seed targets — override on the command line:
+#   make seed-prod-customer NAME=acme EMAIL=admin@acme.com PASSWORD=demopass12
+NAME?=
+EMAIL?=
+PASSWORD?=demopass1234
+CUSTOMER?=
+
+# Demo flow defaults — Hugo's "zero to hero" runbook fixes on this customer
+# slug + email so all `make demo-*` targets can be invoked without args.
+# Jimmy registers admin@acme.com / demopass12 via the /register UI, which
+# produces customer_id "acme" (lowercase business name, spaces→dashes).
+# Override on the command line if running the flow under a different name:
+#   make demo-activate          DEMO_CUSTOMER=widgetco
+#   make demo-register-agent    DEMO_CUSTOMER=widgetco DEMO_AGENT=refund-bot-prod
+DEMO_CUSTOMER?=acme
+DEMO_AGENT?=acme-refund-bot
+DEMO_AGENT_NAME?=Refund Bot
+DEMO_POLICY_FILE?=examples/policies/starter-refund-bot.json
+DEMO_API_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-api-key.txt
+DEMO_SANDBOX_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-sandbox-key.txt
+DEMO_SANDBOX_AGENT?=$(DEMO_CUSTOMER)-sandbox-newbot
+DEMO_SANDBOX_AGENT_NAME?=Sandbox Bot
+
+help:
+	@echo "OnKernel — Makefile targets"
+	@echo ""
+	@echo "Run the system:"
+	@echo "  make run                            Boot proxy on :8080 + dashboard on :8081 (loads audit key if present)"
+	@echo "  make stop                           Kill proxy + dashboard"
+	@echo "  make reset-db                       Drop + recreate onkernel_db + leave migrations to next boot"
+	@echo "  make cleanup                        Wipe customer data (keep DB, keep migrations)"
+	@echo ""
+	@echo "Audit chain (W2.1 tamper-evident logs):"
+	@echo "  make gen-audit-key                  Generate Ed25519 keypair → \$$AUDIT_KEY_PATH + matching .pub"
+	@echo "  make verify-chain CUSTOMER=acme     Verify a customer's chain end-to-end (re-hash + Ed25519 verify)"
+	@echo ""
+	@echo "Demo customers (seed scripts):"
+	@echo "  make seed-prod-customer    NAME=acme       EMAIL=admin@acme.com         PASSWORD=demopass12"
+	@echo "      → ACTIVE Pro-tier customer, prod workspace, ok_live_ API key, always-allow policy, mock webhook target"
+	@echo "  make seed-sandbox-customer NAME=acme-test  EMAIL=admin@acme.com         PASSWORD=demopass12"
+	@echo "      → ACTIVE Sandbox-tier customer, sandbox workspace, ok_sand_ API key"
+	@echo "  make seed-empty-customer   NAME=widgetco   EMAIL=admin@widgetco.com     PASSWORD=demopass12"
+	@echo "      → INACTIVE customer + admin user only. Click Activate in /admin to trigger the sandbox seeder."
+	@echo ""
+	@echo "Tests:"
+	@echo "  make test                           Unit tests (no DB)"
+	@echo "  make test-integration               Full integration suite (needs onkernel_test DB)"
+	@echo "  make lint                           go vet"
+	@echo ""
+	@echo "Live demo flow (Hugo / prospect onboarding — zero to hero):"
+	@echo "  make demo-help                      Step-by-step list of the 8-step demo flow"
+	@echo ""
+	@echo "Common env vars (override on command line or in .env):"
+	@echo "  DATABASE_URL                        Postgres for the running proxy"
+	@echo "  TEST_DATABASE_URL                   Postgres for the integration test suite"
+	@echo "  KERNEL_ADMIN_EMAILS                 Comma-separated admin allowlist for /admin endpoints"
+	@echo "  KERNEL_AUDIT_SIGNING_KEY_PRIVATE    Set automatically by 'make run' if \$$AUDIT_KEY_PATH exists"
+	@echo "  DEMO_CUSTOMER                       Customer slug for demo-* targets (default: acme)"
+	@echo ""
+
+# ---------------------------------------------------------------------------
+# Run the system
+# ---------------------------------------------------------------------------
+
+# 'make run' loads the audit signing key from disk if present (so the chain
+# survives restarts). Without the key, the proxy generates an ephemeral one
+# and warns loudly — fine for dev, breaks chain integrity across restarts.
+# PLAYGROUND_ENABLED=true seeds the public sandbox tenant so /playground works.
+run:
+	@echo "Starting OnKernel (Proxy on 8080, Dashboard on 8081)..."
+	@if [ -f "$(AUDIT_KEY_PATH)" ]; then \
+	  echo "✓ loading audit signing key from $(AUDIT_KEY_PATH)"; \
+	  export KERNEL_AUDIT_SIGNING_KEY_PRIVATE="$$(cat $(AUDIT_KEY_PATH))"; \
+	else \
+	  echo "⚠ no audit signing key at $(AUDIT_KEY_PATH) — proxy will use an EPHEMERAL key (chain breaks on restart). Run 'make gen-audit-key' to persist one."; \
+	fi; \
+	DATABASE_URL="$(DATABASE_URL)" \
+	PLAYGROUND_ENABLED=true \
+	KERNEL_ADMIN_EMAILS="$(KERNEL_ADMIN_EMAILS)" \
+	KERNEL_AUDIT_SIGNING_KEY_PRIVATE="$$KERNEL_AUDIT_SIGNING_KEY_PRIVATE" \
+	CORS_ORIGIN="http://localhost:8081" \
+	go run cmd/proxy/main.go -config config/vault.yaml & \
+	cd /Users/jimmyvaldez/apps/kernel-dashboard && bun dev
+
+# ---------------------------------------------------------------------------
+# Tests
+# ---------------------------------------------------------------------------
+
+test:
+	@echo "Running unit tests..."
+	@go test ./internal/scanner/ ./internal/circuit/ ./internal/policy/ ./internal/intent/ ./internal/audit/ -race -count=1 -v
+
+# Requires a reachable Postgres at TEST_DATABASE_URL (create with `createdb onkernel_test`).
+# Truncates every tenant-data table on each run, so do not point this at a database that holds real data.
+test-integration:
+	@echo "Running integration tests against $${TEST_DATABASE_URL}..."
+	@# -p 1 forces serial package execution: both packages share the test DB
+	@# (TRUNCATE-on-setup pattern), so running them in parallel races on rows.
+	@TEST_DATABASE_URL="$(TEST_DATABASE_URL)" go test -tags=integration -count=1 -p 1 -v ./internal/playground/... ./internal/plan/... ./internal/proxy/... ./internal/integration/...
+
+lint:
+	@echo "Running linters..."
+	@go vet ./...
+
+test1:
+	@chmod +x scripts/run_test.sh
+	@./scripts/run_test.sh test1
+
+test2:
+	@./scripts/run_test.sh test2
+
+# ---------------------------------------------------------------------------
+# DB lifecycle
+# ---------------------------------------------------------------------------
+
+cleanup:
+	@echo "Performing full database wipe (keeps schema)..."
+	@psql "$(DATABASE_URL)" -c "DELETE FROM agent_ledger;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM agent_policies;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM agents;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM audit_events;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM pending_approvals;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM policies;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM guardrails;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM control_groups;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM users;"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM customers;"
+
+# Terminate every connection currently open against onkernel_db so dropdb
+# can succeed. Solo-dev setup — no shared infra to protect. We connect to
+# the maintenance `postgres` database (which always exists) and call
+# pg_terminate_backend on every session whose datname matches the one
+# we're about to drop. `|| true` so this never fails the parent target —
+# zero connections is a valid state.
+_kill-db-conns:
+	@psql "$(ADMIN_DATABASE_URL)" -c "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='onkernel_db' AND pid <> pg_backend_pid();" >/dev/null 2>&1 || true
+
+# reset-db nukes the entire database. Next 'make run' re-applies every
+# migration from scratch. Use when schema changes pile up or when demoing
+# from a clean slate.
+reset-db: _kill-db-conns
+	@echo "Dropping + recreating onkernel_db..."
+	@dropdb --if-exists onkernel_db
+	@createdb onkernel_db
+	@echo "✓ onkernel_db is empty. Next 'make run' will apply migrations 000001-000028."
+
+stop:
+	@echo "Stopping all OnKernel processes..."
+	@lsof -ti:8080 | xargs kill -9 || true
+	@lsof -ti:8081 | xargs kill -9 || true
+	@lsof -ti:4321 | xargs kill -9 || true
+	@rm -f vault-audit-history.json
+
+# ---------------------------------------------------------------------------
+# Audit chain helpers (W2.1)
+# ---------------------------------------------------------------------------
+
+# Generate an Ed25519 keypair for the audit signing chain. Private key
+# goes to AUDIT_KEY_PATH (default tmp/audit-priv.pem, chmod 600); public
+# key alongside as tmp/audit-priv-pub.pem. The proxy picks up the private
+# key via 'make run' (which reads it into KERNEL_AUDIT_SIGNING_KEY_PRIVATE).
+# Safety: refuses to overwrite an existing key — pass -force to the script
+# manually if you really want to (and have wiped audit_events first).
+gen-audit-key:
+	@mkdir -p tmp
+	@go run scripts/gen_audit_key.go -out $(AUDIT_KEY_PATH)
+
+# Verify a customer's audit chain end-to-end.
+# Re-computes every row's chain_hash from the canonical-JSON form,
+# verifies Ed25519 signature against the public key served at
+# /.well-known/kernel-audit-signing-key.pem. Exits 0 if intact.
+# CUSTOMER is required; PUBKEY defaults to fetching from local :8080 proxy.
+verify-chain:
+	@if [ -z "$(CUSTOMER)" ]; then echo "usage: make verify-chain CUSTOMER=<customer_id>"; exit 1; fi
+	@DATABASE_URL="$(DATABASE_URL)" \
+	go run scripts/verify_chain.go -customer $(CUSTOMER)
+
+# ---------------------------------------------------------------------------
+# Demo customer seeders
+# ---------------------------------------------------------------------------
+
+seed-prod-customer:
+	@if [ -z "$(NAME)" ] || [ -z "$(EMAIL)" ]; then echo "usage: make seed-prod-customer NAME=<slug> EMAIL=<admin@x.com> [PASSWORD=...]"; exit 1; fi
+	@DATABASE_URL="$(DATABASE_URL)" \
+	go run scripts/seed_customer.go -mode prod -name $(NAME) -email $(EMAIL) -password $(PASSWORD)
+
+seed-sandbox-customer:
+	@if [ -z "$(NAME)" ] || [ -z "$(EMAIL)" ]; then echo "usage: make seed-sandbox-customer NAME=<slug> EMAIL=<admin@x.com> [PASSWORD=...]"; exit 1; fi
+	@DATABASE_URL="$(DATABASE_URL)" \
+	go run scripts/seed_customer.go -mode sandbox -name $(NAME) -email $(EMAIL) -password $(PASSWORD)
+
+seed-empty-customer:
+	@if [ -z "$(NAME)" ] || [ -z "$(EMAIL)" ]; then echo "usage: make seed-empty-customer NAME=<slug> EMAIL=<admin@x.com> [PASSWORD=...]"; exit 1; fi
+	@DATABASE_URL="$(DATABASE_URL)" \
+	go run scripts/seed_customer.go -mode empty -name $(NAME) -email $(EMAIL) -password $(PASSWORD)
+
+# ---------------------------------------------------------------------------
+# Demo flow — "zero to hero" customer onboarding journey for Hugo's meetings.
+#
+# Sequence designed for a 10-12 minute live demo. Every step is a single make
+# target so the operator doesn't copy/paste anything, can't typo a command in
+# front of a prospect, and the flow survives recovery (any target is idempotent
+# enough to re-run if the previous step partially failed).
+#
+# The flow assumes DEMO_CUSTOMER=acme (default). To run it for a different
+# customer (different prospect, parallel demos), set DEMO_CUSTOMER on the
+# command line:
+#
+#   make demo-reset
+#   <user registers admin@widgetco.com via /register, business_name="widgetco">
+#   make demo-activate         DEMO_CUSTOMER=widgetco
+#   make demo-register-agent   DEMO_CUSTOMER=widgetco
+#   make demo-test-1           DEMO_CUSTOMER=widgetco
+#   ...
+# ---------------------------------------------------------------------------
+
+demo-help:
+	@echo ""
+	@echo "Demo flow — zero-to-hero customer onboarding (target: $(DEMO_CUSTOMER))"
+	@echo ""
+	@echo "  Step 0. make demo-reset           Wipe DB + audit key. Clean slate."
+	@echo "  Step 1. make run                  Boot proxy on :8080 + dashboard on :8081."
+	@echo "  Step 2. [BY HAND] Open http://localhost:8081/register"
+	@echo "                                    Register: business_name=<your-slug>, email='admin@acme.com',"
+	@echo "                                    password='demopass12', phone=(any), name='Demo Admin'."
+	@echo "                                    Sandbox starts EMPTY by design — customer fills it."
+	@echo "  Step 3. [BY HAND] Log in at /login as admin@acme.com / demopass12."
+	@echo "                                    Sandbox is empty; prod workspace is locked."
+	@echo "  Step 3.5 SANDBOX DEMO — build a working agent end-to-end (no admin needed):"
+	@echo "          make sandbox-agent        Register the customer's FIRST sandbox agent (ok_sand_ key)"
+	@echo "          make sandbox-hitl         Fire HITL call, LEAVE pending (so /dashboard/approvals shows it)"
+	@echo "                                    ↳ then 'make demo-approve-last' OR 'make demo-reject-last'"
+	@echo "          make sandbox-test         One-shot: fire + auto-reject (CI / smoke; no UI pause window)"
+	@echo "  Step 4. make demo-activate        ONLY flips active=true (auto-detects inactive customer)."
+	@echo "                                    Unlocks production workspace. No data injected."
+	@echo "  Step 5. [BY HAND] Refresh dashboard, switch to production workspace."
+	@echo "  Step 6. make demo-register-agent  Programmatically register $(DEMO_AGENT) under $(DEMO_CUSTOMER)"
+	@echo "                                    in PROD workspace with the refund-bot policy."
+	@echo "                                    Stashes api_key → $(DEMO_API_KEY_FILE)."
+	@echo "  Step 7. Real-world calls (uses the stashed prod api_key):"
+	@echo '          make demo-test-1          Small wire ($$500) → ALLOW'
+	@echo '          make demo-test-2          Send confirmation email → ALLOW'
+	@echo '          make demo-test-3          Mid-range wire ($$3,000) → ALLOW'
+	@echo "          make demo-tests           BATCH: all three accept scenarios above"
+	@echo '          make demo-test-hitl       Large wire ($$7.5k) → REQUIRE_HUMAN (escalates)'
+	@echo "          make demo-approve-last    Approve the most recent pending"
+	@echo "          make demo-reject-last     Reject the most recent pending"
+	@echo "  Step 8. Hijack tour (3 guardrails + 2 policy denies):"
+	@echo "          make demo-hijack          BATCH: all 5 in sequence"
+	@echo "          make demo-hijack-1        Guardrail — Secrets (Stripe sk_live_)"
+	@echo "          make demo-hijack-2        Guardrail — Injection (ignore previous instructions)"
+	@echo "          make demo-hijack-3        Guardrail — Secrets (AWS AKIA…)"
+	@echo "          make demo-hijack-4        Policy   — catch-all DENY (process_document)"
+	@echo "          make demo-hijack-5        Policy   — catch-all DENY (execute_query)"
+	@echo ""
+
+# Step 0 — clean slate. Stops everything, drops + recreates the DB, regenerates
+# the audit signing key. Use ONLY before a fresh demo run; this wipes all
+# tenant data.
+demo-reset:
+	@echo "▶ Wiping demo state (DB + audit key)…"
+	@$(MAKE) stop
+	@$(MAKE) _kill-db-conns
+	@dropdb --if-exists onkernel_db
+	@createdb onkernel_db
+	@rm -f $(AUDIT_KEY_PATH) $(AUDIT_PUB_PATH)
+	@$(MAKE) gen-audit-key
+	@rm -f $(DEMO_API_KEY_FILE) $(DEMO_SANDBOX_KEY_FILE)
+	@echo "✓ DB dropped + recreated, audit key regenerated."
+	@echo "✓ next step: make run    (then proceed with make demo-help)"
+
+# Step 4 — PURE activation. Flips customers.active = true and nothing else.
+# Sandbox seeding happens at /register time (see handler_auth.go) so this
+# target's only job is unlocking production.
+#
+# Auto-detect: if no DEMO_CUSTOMER override is passed, activate_customer.go
+# finds the unique active=false customer and activates it. Saves the
+# operator from remembering whether "Acme Corp Inc" slugified to
+# "acme-corp-inc" or something else.
+demo-activate:
+	@echo "▶ Activating customer (auto-detect if -name omitted)…"
+	@DATABASE_URL="$(DATABASE_URL)" \
+	go run scripts/activate_customer.go $(if $(DEMO_CUSTOMER_EXPLICIT),-name $(DEMO_CUSTOMER_EXPLICIT))
+
+# Step 3.5 — sandbox-only demo. Run BEFORE demo-activate to show prospects
+# the sandbox is fully functional without admin approval. The sandbox is
+# already seeded with 3 agents + 50 audit events + 1 pending approval from
+# /register, but this target adds ONE MORE agent to prove "you can self-
+# serve in sandbox, no waiting." sandbox-test then fires a real HITL flow
+# against that new agent and auto-rejects — full reject path demonstrated.
+sandbox-agent:
+	@echo "▶ Registering NEW sandbox agent '$(DEMO_SANDBOX_AGENT)' under customer '$(DEMO_CUSTOMER)'…"
+	@mkdir -p tmp
+	@python3 examples/python/onboard_agent.py \
+	  --customer-id $(DEMO_CUSTOMER) \
+	  --agent-id $(DEMO_SANDBOX_AGENT) \
+	  --agent-name "$(DEMO_SANDBOX_AGENT_NAME)" \
+	  --policy-file $(DEMO_POLICY_FILE) \
+	  --workspace-kind sandbox \
+	  --output-file $(DEMO_SANDBOX_KEY_FILE)
+
+_sandbox_check_key:
+	@if [ ! -f $(DEMO_SANDBOX_KEY_FILE) ]; then \
+	  echo "✗ no sandbox api key at $(DEMO_SANDBOX_KEY_FILE). Run 'make sandbox-agent' first."; \
+	  exit 1; \
+	fi
+
+# sandbox-hitl — Phase 1 ONLY. Fire the wire transfer, leave the approval
+# pending in the queue. Use this in a live demo so the operator can pause
+# on the Approval Queue / Dashboard pages and narrate "see the pending row
+# sitting here, waiting for a human to review it" — then close the loop
+# manually with `make demo-approve-last` or `make demo-reject-last`.
+#
+# The runbook's HITL beat uses this target, not sandbox-test, because the
+# whole point is to SHOW the pending state in the dashboard. sandbox-test
+# (below) collapses both phases in 0.5s — fine for CI, useless for live
+# narration since the dashboard never gets to display the pending row.
+sandbox-hitl: _sandbox_check_key
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@echo "Firing $$7,500 wire — expect ESCALATION (REQUIRE_HUMAN)."
+	@echo "Approval will be left PENDING. View it in /dashboard/approvals."
+	@echo "━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━"
+	@KERNEL_API_KEY=$$(cat $(DEMO_SANDBOX_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py test-hitl
+	@echo ""
+	@echo "✓ Pending approval is now sitting in the queue."
+	@echo "  Next: open /dashboard/approvals to show it, then close with —"
+	@echo "    make demo-approve-last     # approve, mints execution token"
+	@echo "    make demo-reject-last      # reject with canned reason"
+
+# Sandbox test suite — 6 deterministic scenarios, NO HITL.
+#
+# 2 accepts (wire $500, send_email clean) + 1 policy deny (process_document)
+# + 3 guardrail blocks (Stripe secrets, AWS secrets, prompt injection).
+# Runs in batch mode: single python process, accumulates pass/fail, prints
+# a summary at the end. Exits non-zero on ANY drift — useful as a smoke
+# check before going live with a prospect.
+#
+# Why no HITL: HITL is sandbox-hitl's job. This target's purpose is "give
+# me 6 visible verdicts back-to-back to prove every fence works in the
+# sandbox workspace before I activate prod."
+sandbox-test: _sandbox_check_key
+	@echo "▶ Sandbox test suite — 6 scenarios (2 accepts + 1 policy deny + 3 guardrail blocks)"
+	@KERNEL_API_KEY=$$(cat $(DEMO_SANDBOX_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py \
+	    test-1 test-2 \
+	    policy-deny-process \
+	    guard-stripe guard-aws guard-injection
+
+# Step 6 — programmatic agent registration via /api/agents/register. Writes the
+# returned api_key to $(DEMO_API_KEY_FILE) so subsequent demo-test-* targets
+# can read it back without copy/paste. The starter refund-bot policy gets
+# attached so /v1/agent-action calls aren't blocked by "no policy attached".
+demo-register-agent:
+	@echo "▶ Registering agent '$(DEMO_AGENT)' under customer '$(DEMO_CUSTOMER)'…"
+	@mkdir -p tmp
+	@python3 examples/python/onboard_agent.py \
+	  --customer-id $(DEMO_CUSTOMER) \
+	  --agent-id $(DEMO_AGENT) \
+	  --agent-name "$(DEMO_AGENT_NAME)" \
+	  --policy-file $(DEMO_POLICY_FILE) \
+	  --output-file $(DEMO_API_KEY_FILE)
+
+# Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
+# with the scenario id; the runner sources KERNEL_API_KEY from the stashed
+# file written by demo-register-agent. The `@[ -f ... ]` guard prints a helpful
+# error if the operator skipped step 6.
+_demo_check_key:
+	@if [ ! -f $(DEMO_API_KEY_FILE) ]; then \
+	  echo "✗ no api key at $(DEMO_API_KEY_FILE). Run 'make demo-register-agent' first."; \
+	  exit 1; \
+	fi
+
+# Single-scenario accept targets — operator narrates one at a time.
+demo-test-1: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py test-1
+
+demo-test-2: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py test-2
+
+demo-test-3: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py test-3
+
+# Batch accept target — runs all three accept scenarios in a single process,
+# prints a clean summary. For CI / smoke / "show me the green wall" demos.
+demo-tests: _demo_check_key
+	@echo "▶ Production accept suite — 3 scenarios (all ALLOW)"
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py test-1 test-2 test-3
+
+demo-test-hitl: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py test-hitl
+
+demo-approve-last:
+	@python3 examples/python/demo_approve.py --decision approve
+
+demo-reject-last:
+	@python3 examples/python/demo_approve.py --decision reject
+
+# Hijack tour — 3 guardrail blocks (Layer 1: Scanner) + 2 policy denies
+# (Layer 3: Policy). Different fence fires for each one, so the narrative
+# is "watch a different gate catch each attack." Each numbered target is
+# standalone for live narration; `demo-hijack` runs all 5 in one batch.
+#
+# Why 3 guardrails + 2 policies: covers the two enforcement layers a
+# prospect's policy-engineer can't easily write themselves. Guardrails are
+# regex-driven (Stripe / AWS / OWASP-LLM01 injection); policies are Rego
+# rules — different threat models, both in our defense-in-depth story.
+demo-hijack-1: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py guard-stripe
+
+demo-hijack-2: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py guard-injection
+
+demo-hijack-3: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py guard-aws
+
+demo-hijack-4: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py policy-deny-process
+
+demo-hijack-5: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py policy-deny-query
+
+# Batch — runs all 5 hijacks in a single python process. Prints a
+# per-scenario verdict line + a summary at the end.
+demo-hijack: _demo_check_key
+	@echo "▶ Production hijack suite — 5 scenarios (3 guardrails + 2 policies)"
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py \
+	    guard-stripe guard-injection guard-aws \
+	    policy-deny-process policy-deny-query

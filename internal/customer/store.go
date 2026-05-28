@@ -1,0 +1,429 @@
+package customer
+
+import (
+	"database/sql"
+	"fmt"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/onkernel/kernel/internal/database"
+	"github.com/onkernel/kernel/internal/plan"
+)
+
+type Customer struct {
+	ID             string        `json:"id"`
+	Name           string        `json:"name"`
+	Phone          string        `json:"phone"`
+	PlanTier       plan.PlanTier `json:"plan_tier"`
+	WebhookURL      string        `json:"webhook_url"`
+	WebhookSecret   string        `json:"webhook_secret"`
+	SlackWebhookURL string        `json:"slack_webhook_url"`
+	DashboardTheme  string        `json:"dashboard_theme"`
+	PublicKeyPEM    string        `json:"public_key_pem,omitempty"`
+	PublicKeyID     string        `json:"public_key_id,omitempty"`
+	CreatedAt       time.Time     `json:"created_at"`
+
+	// Admin lifecycle (migration 000019). Active customers serve normally;
+	// blocked customers get a 403 with an explicit `blocked` reason before any
+	// quota / policy check runs. ActionCeilingOverride bumps the ceiling for
+	// a single customer without a tier change (pricing spec §1.4 mitigation).
+	Active                bool       `json:"active"`
+	Blocked               bool       `json:"blocked"`
+	Notes                 string     `json:"notes,omitempty"`
+	ActivatedAt           *time.Time `json:"activated_at,omitempty"`
+	ActivatedBy           string     `json:"activated_by,omitempty"`
+	ActionCeilingOverride int        `json:"action_ceiling_override,omitempty"` // 0 = no override
+}
+
+type UserRole string
+
+const (
+	RoleAdmin    UserRole = "admin"
+	RoleOperator UserRole = "operator"
+)
+
+type User struct {
+	ID           string    `json:"id"`
+	CustomerID   string    `json:"customer_id"`
+	Email        string    `json:"email"`
+	Name         string    `json:"name"`
+	Role         UserRole  `json:"role"`
+	Status       string    `json:"status"`
+	PasswordHash string    `json:"-"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type Target struct {
+	ID            string    `json:"id"`
+	CustomerID    string    `json:"customer_id"`
+	// WorkspaceID scopes the target to a sandbox or prod workspace. Nullable
+	// in the DB until PR3 NOT NULL flip; new dashboard target creates set it
+	// from the active workspace, the seeders set it explicitly.
+	WorkspaceID   string    `json:"workspace_id,omitempty"`
+	Name          string    `json:"name"`
+	URL           string    `json:"url"`
+	WebhookSecret string    `json:"webhook_secret,omitempty"`
+	CreatedAt     time.Time `json:"created_at"`
+}
+
+type UsageStats struct {
+	AgentCount   int `json:"agent_count"`
+	PolicyCount  int `json:"policy_count"`
+	RequestCount int `json:"request_count"`
+}
+
+type Store struct {
+	db *sql.DB
+}
+
+func NewStore(db *sql.DB) *Store {
+	return &Store{db: db}
+}
+
+// WorkspaceID returns the deterministic id of a customer's workspace by kind
+// ("sandbox" or "prod"). Workspace IDs are built as `<customer_id>-<kind>` by
+// CreateCustomer + the 000015 backfill, so this is string concatenation —
+// kept as a helper so callers don't hand-format and so a future move to UUID
+// IDs is a single edit. Unknown `kind` returns "".
+func (s *Store) WorkspaceID(customerID, kind string) string {
+	switch kind {
+	case "sandbox", "prod":
+		return customerID + "-" + kind
+	default:
+		return ""
+	}
+}
+
+// CreateCustomer inserts the customer row plus a sandbox + prod workspace in a
+// single transaction. The workspace bootstrap is required because the pricing
+// foundation (migration 000015) added workspace_id FKs that will eventually be
+// NOT NULL — every customer must have somewhere to attach agents/policies/
+// targets/audit rows. Existing customers were backfilled by migration 000015;
+// new customers get their workspaces here.
+//
+// Workspace IDs are derived deterministically (`<customer_id>-sandbox`,
+// `<customer_id>-prod`) so admin queries and tests can predict them without a
+// join. ON CONFLICT DO NOTHING keeps the call idempotent — re-running the
+// playground seeder against a populated DB is a no-op.
+func (s *Store) CreateCustomer(id, name, phone string, tier plan.PlanTier) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	if _, err := tx.Exec(
+		"INSERT INTO customers (id, name, phone, plan_tier) VALUES ($1, $2, $3, $4) ON CONFLICT (id) DO NOTHING",
+		id, name, phone, string(tier),
+	); err != nil {
+		return err
+	}
+
+	for _, kind := range []string{"sandbox", "prod"} {
+		if _, err := tx.Exec(
+			"INSERT INTO workspaces (id, customer_id, kind) VALUES ($1, $2, $3) ON CONFLICT (customer_id, kind) DO NOTHING",
+			id+"-"+kind, id, kind,
+		); err != nil {
+			return err
+		}
+	}
+
+	// W1.10 — every customer gets a default guardrail with all 5 scanners
+	// enabled. The "cannot be configured away" homepage claim depends on this
+	// row existing for every customer. Backfilled for pre-existing customers
+	// by migration 000024; created here for new customers. Idempotent so
+	// re-running CreateCustomer (e.g. playground seeder on a populated DB)
+	// is safe. Settings JSON intentionally minimal — sub-config (sensitivity,
+	// patterns) is left empty so the scanner module's defaults apply.
+	defaultGuardrailID := "kernel_default_" + id
+	defaultGuardrailSettings := `{
+		"pii":          {"enabled": true, "sensitivity": "", "block_patterns": []},
+		"secrets":      {"enabled": true, "entropy_threshold": 0},
+		"injection":    {"enabled": true, "threat_levels": []},
+		"code_guard":   {"enabled": true, "block_exec": true},
+		"exfiltration": {"enabled": true, "allowed_domains": []}
+	}`
+	if _, err := tx.Exec(
+		`INSERT INTO guardrails (id, name, customer_id, settings)
+		 VALUES ($1, $2, $3, $4::jsonb)
+		 ON CONFLICT (id) DO NOTHING`,
+		defaultGuardrailID, "Kernel Default Scanners", id, defaultGuardrailSettings,
+	); err != nil {
+		return err
+	}
+
+	return tx.Commit()
+}
+
+// DefaultGuardrailID returns the deterministic id of a customer's default
+// guardrail (created by CreateCustomer + migration 000024 backfill). Used by
+// the policy save hook to auto-attach + by the proxy's Layer 1 fallback. The
+// id format `kernel_default_<customer_id>` is canonical — do not change
+// without a migration to rename existing rows.
+func (s *Store) DefaultGuardrailID(customerID string) string {
+	return "kernel_default_" + customerID
+}
+
+func (s *Store) UpdateDashboardTheme(id, theme string) error {
+	_, err := s.db.Exec("UPDATE customers SET dashboard_theme = $1 WHERE id = $2", theme, id)
+	return err
+}
+
+func (s *Store) UpdateCustomerWebhook(id, url, secret string) error {
+	_, err := s.db.Exec("UPDATE customers SET webhook_url = $1, webhook_secret = $2 WHERE id = $3",
+		url, secret, id)
+	return err
+}
+
+func (s *Store) UpdateCustomerSlackWebhook(id, slackURL string) error {
+	_, err := s.db.Exec("UPDATE customers SET slack_webhook_url = $1 WHERE id = $2",
+		slackURL, id)
+	return err
+}
+
+func (s *Store) CreateUser(u User) error {
+	_, err := s.db.Exec(
+		"INSERT INTO users (id, customer_id, email, name, role, password_hash, status) VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (email) DO UPDATE SET password_hash = EXCLUDED.password_hash, name = EXCLUDED.name, role = EXCLUDED.role, status = EXCLUDED.status",
+		u.ID, u.CustomerID, u.Email, u.Name, string(u.Role), u.PasswordHash, u.Status,
+	)
+	return err
+}
+
+func (s *Store) GetUserByEmail(email string) (*User, error) {
+	var u User
+	var roleStr string
+	err := s.db.QueryRow(
+		"SELECT id, customer_id, email, name, role, status, password_hash, created_at FROM users WHERE email = $1",
+		email,
+	).Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &roleStr, &u.Status, &u.PasswordHash, &u.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	u.Role = UserRole(roleStr)
+	return &u, nil
+}
+
+func (s *Store) ListUsers(customerID string) ([]User, error) {
+	rows, err := s.db.Query("SELECT id, customer_id, email, name, role, status, created_at FROM users WHERE customer_id = $1", customerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var users []User
+	for rows.Next() {
+		var u User
+		var roleStr string
+		if err := rows.Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &roleStr, &u.Status, &u.CreatedAt); err == nil {
+			u.Role = UserRole(roleStr)
+			users = append(users, u)
+		}
+	}
+	return users, nil
+}
+
+func (s *Store) DeleteUser(customerID, userID string) error {
+	_, err := s.db.Exec("DELETE FROM users WHERE customer_id = $1 AND id = $2", customerID, userID)
+	return err
+}
+
+func (s *Store) RegisterPublicKey(customerID, keyID, pemData string) error {
+	_, err := s.db.Exec(
+		"UPDATE customers SET public_key_pem = $1, public_key_id = $2 WHERE id = $3",
+		pemData, keyID, customerID,
+	)
+	return err
+}
+
+func (s *Store) GetCustomer(id string) (*Customer, error) {
+	var c Customer
+	// All nullable columns must scan into sql.NullString — a plain Go string
+	// can't accept SQL NULL and the row will fail to Scan. The customers.phone
+	// column is nullable; pre-existing rows happen to have empty-string phones
+	// (from CreateCustomer always passing ""), so this hole only surfaces when
+	// a customer is created via a path that doesn't fill phone. Same pattern
+	// as the policies.guardrail_id read-path lesson — read paths must mirror
+	// column nullability across the board.
+	var tierStr sql.NullString
+	var phone, hookURL, hookSec, hookSlack, theme sql.NullString
+	var pubKeyPEM, pubKeyID, notes, activatedBy sql.NullString
+	var activatedAt sql.NullTime
+	var actionCeilingOverride sql.NullInt64
+	err := s.db.QueryRow(
+		`SELECT id, name, phone, plan_tier, webhook_url, webhook_secret, slack_webhook_url, dashboard_theme, public_key_pem, public_key_id, created_at,
+		        active, blocked, notes, activated_at, activated_by, action_ceiling_override
+		 FROM customers WHERE id = $1`, id,
+	).Scan(
+		&c.ID, &c.Name, &phone, &tierStr, &hookURL, &hookSec, &hookSlack, &theme, &pubKeyPEM, &pubKeyID, &c.CreatedAt,
+		&c.Active, &c.Blocked, &notes, &activatedAt, &activatedBy, &actionCeilingOverride,
+	)
+	if err != nil {
+		return nil, err
+	}
+	if phone.Valid {
+		c.Phone = phone.String
+	}
+	if tierStr.Valid {
+		c.PlanTier = plan.NormalizeTier(plan.PlanTier(tierStr.String))
+	} else {
+		c.PlanTier = plan.TierSandbox
+	}
+	if hookURL.Valid { c.WebhookURL = hookURL.String }
+	if hookSec.Valid { c.WebhookSecret = hookSec.String }
+	if hookSlack.Valid { c.SlackWebhookURL = hookSlack.String }
+	if theme.Valid { c.DashboardTheme = theme.String } else { c.DashboardTheme = "vibrant" }
+	if pubKeyPEM.Valid { c.PublicKeyPEM = pubKeyPEM.String }
+	if pubKeyID.Valid { c.PublicKeyID = pubKeyID.String }
+	if notes.Valid { c.Notes = notes.String }
+	if activatedAt.Valid {
+		t := activatedAt.Time
+		c.ActivatedAt = &t
+	}
+	if activatedBy.Valid { c.ActivatedBy = activatedBy.String }
+	if actionCeilingOverride.Valid { c.ActionCeilingOverride = int(actionCeilingOverride.Int64) }
+	return &c, nil
+}
+
+// SetActive flips the active flag and records who flipped it (admin email).
+// Used by POST /api/admin/customers/{id}/activate.
+func (s *Store) SetActive(customerID, adminEmail string, active bool) error {
+	if active {
+		_, err := s.db.Exec(
+			`UPDATE customers SET active = TRUE, blocked = FALSE, activated_at = NOW(), activated_by = $1 WHERE id = $2`,
+			adminEmail, customerID,
+		)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE customers SET active = FALSE WHERE id = $1`, customerID)
+	return err
+}
+
+// SetBlocked is used by POST /api/admin/customers/{id}/block. A blocked
+// customer's requests fast-fail at the proxy boundary before any quota /
+// policy check runs.
+func (s *Store) SetBlocked(customerID, adminEmail string, blocked bool) error {
+	_, err := s.db.Exec(
+		`UPDATE customers SET blocked = $1, notes = COALESCE(notes, '') || $2 WHERE id = $3`,
+		blocked,
+		fmt.Sprintf("\n[%s] blocked=%v by %s", time.Now().UTC().Format(time.RFC3339), blocked, adminEmail),
+		customerID,
+	)
+	return err
+}
+
+// SetActionCeilingOverride bumps the per-customer hard ceiling for actions,
+// overriding the tier default. 0 clears the override. Spec §1.4: needed
+// before any Pro customer approaches 150k/mo so we don't lose them while the
+// upgrade conversation is in flight.
+func (s *Store) SetActionCeilingOverride(customerID string, ceiling int) error {
+	if ceiling <= 0 {
+		_, err := s.db.Exec(`UPDATE customers SET action_ceiling_override = NULL WHERE id = $1`, customerID)
+		return err
+	}
+	_, err := s.db.Exec(`UPDATE customers SET action_ceiling_override = $1 WHERE id = $2`, ceiling, customerID)
+	return err
+}
+
+// ListCustomers returns every customer for the admin dashboard listing. No
+// pagination yet — the admin user base is Jimmy + Hugo at <500 customers
+// realistically. Add LIMIT/OFFSET when that count moves.
+func (s *Store) ListCustomers() ([]Customer, error) {
+	rows, err := s.db.Query(`SELECT id FROM customers ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Customer
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			continue
+		}
+		c, err := s.GetCustomer(id)
+		if err == nil && c != nil {
+			out = append(out, *c)
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) GetUsage(customerID string) (*UsageStats, error) {
+	var stats UsageStats
+
+	err := s.db.QueryRow("SELECT COUNT(*) FROM agents WHERE customer_id = $1", customerID).Scan(&stats.AgentCount)
+	if err != nil {
+		return nil, err
+	}
+
+	err = s.db.QueryRow("SELECT COUNT(*) FROM policies WHERE customer_id = $1", customerID).Scan(&stats.PolicyCount)
+	if err != nil {
+		return nil, err
+	}
+
+	return &stats, nil
+}
+
+func (s *Store) UpsertTarget(t Target) error {
+	if t.ID == "" {
+		t.ID = uuid.New().String()
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO customer_targets (id, customer_id, workspace_id, name, url, webhook_secret)
+		 VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (customer_id, name) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, url = EXCLUDED.url, webhook_secret = EXCLUDED.webhook_secret`,
+		t.ID, t.CustomerID, database.NullString(t.WorkspaceID), t.Name, t.URL, t.WebhookSecret,
+	)
+	return err
+}
+
+func (s *Store) GetTarget(customerID, name string) (*Target, error) {
+	var t Target
+	var secret, workspaceID sql.NullString
+	err := s.db.QueryRow(
+		"SELECT id, customer_id, workspace_id, name, url, webhook_secret, created_at FROM customer_targets WHERE customer_id = $1 AND name = $2",
+		customerID, name,
+	).Scan(&t.ID, &t.CustomerID, &workspaceID, &t.Name, &t.URL, &secret, &t.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if workspaceID.Valid {
+		t.WorkspaceID = workspaceID.String
+	}
+	if secret.Valid {
+		t.WebhookSecret = secret.String
+	}
+	return &t, nil
+}
+
+func (s *Store) ListTargets(customerID string) ([]Target, error) {
+	rows, err := s.db.Query(
+		"SELECT id, customer_id, workspace_id, name, url, webhook_secret, created_at FROM customer_targets WHERE customer_id = $1 ORDER BY name",
+		customerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var targets []Target
+	for rows.Next() {
+		var t Target
+		var secret, workspaceID sql.NullString
+		if err := rows.Scan(&t.ID, &t.CustomerID, &workspaceID, &t.Name, &t.URL, &secret, &t.CreatedAt); err == nil {
+			if workspaceID.Valid {
+				t.WorkspaceID = workspaceID.String
+			}
+			if secret.Valid {
+				t.WebhookSecret = secret.String
+			}
+			targets = append(targets, t)
+		}
+	}
+	return targets, nil
+}
+
+func (s *Store) DeleteTarget(customerID, name string) error {
+	_, err := s.db.Exec("DELETE FROM customer_targets WHERE customer_id = $1 AND name = $2", customerID, name)
+	return err
+}

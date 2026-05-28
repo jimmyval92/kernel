@@ -1,0 +1,37 @@
+version: '3.8'
+
+services:
+  proxy:
+    build: 
+      context: ..
+      dockerfile: deployments/Dockerfile
+    ports:
+      - "8080:8080"
+    environment:
+      - VAULT_MASTER_KEY=${VAULT_MASTER_KEY}
+      - DATABASE_URL=postgres://vault:vault@db:5432/kernel
+      - LOG_LEVEL=debug
+    volumes:
+      - ../config:/app/config
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: vault
+      POSTGRES_PASSWORD: vault
+      POSTGRES_DB: kernel
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U vault"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+volumes:
+  pgdata:

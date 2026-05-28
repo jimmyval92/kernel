@@ -1,0 +1,32 @@
+# Kernel Global Guardrail
+# Layer 1: Forensic Scanning
+
+id: standard-security
+name: Standard Enterprise Security
+
+scanners:
+  # 1. PII Detection (LLM06)
+  pii:
+    enabled: true
+    sensitivity: HIGH
+    block_patterns: ["SSN", "CREDIT_CARD", "EMAIL", "PHONE"]
+  
+  # 2. Secret Scanner (LLM06)
+  secrets:
+    enabled: true
+    entropy_threshold: 4.5
+  
+  # 3. Injection Shield (LLM01)
+  injection:
+    enabled: true
+    threat_levels: ["CRITICAL", "HIGH"]
+    
+  # 4. Code Guard (LLM02)
+  code_guard:
+    enabled: true
+    block_exec: true
+    
+  # 5. Exfiltration Monitor
+  exfiltration:
+    enabled: true
+    allowed_domains: ["api.stripe.com"]

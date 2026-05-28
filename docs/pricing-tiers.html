@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Kernel — Pricing</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+  body { font-family: 'Inter', sans-serif; }
+  .tier-card { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+  .tier-card:hover { transform: translateY(-4px); box-shadow: 0 20px 40px rgba(0,0,0,0.12); }
+  .check { color: #10b981; }
+  .dash { color: #d1d5db; }
+  .pro-badge { background: linear-gradient(135deg, #f59e0b, #d97706); }
+</style>
+</head>
+<body class="bg-gray-950 text-white min-h-screen">
+
+  <!-- Header -->
+  <div class="max-w-6xl mx-auto px-6 pt-16 pb-8 text-center">
+    <p class="text-amber-400 font-semibold text-sm tracking-widest uppercase mb-3">Pricing</p>
+    <h1 class="text-4xl md:text-5xl font-extrabold tracking-tight mb-4">
+      Governance that scales<br class="hidden md:block"> with your agents
+    </h1>
+    <p class="text-gray-400 text-lg max-w-2xl mx-auto">
+      Deterministic policy enforcement, tamper-evident audit trails, and envelope encryption.
+      Start free. Go to production when ready.
+    </p>
+  </div>
+
+  <!-- Tier Cards -->
+  <div class="max-w-6xl mx-auto px-6 pb-24 grid md:grid-cols-3 gap-6 items-start">
+
+    <!-- SANDBOX -->
+    <div class="tier-card bg-gray-900 border border-gray-800 rounded-2xl p-8">
+      <h2 class="text-lg font-semibold text-gray-300 mb-1">Sandbox</h2>
+      <div class="flex items-baseline gap-1 mb-1">
+        <span class="text-4xl font-extrabold">$0</span>
+        <span class="text-gray-500 text-sm">/month</span>
+      </div>
+      <p class="text-gray-500 text-sm mb-6">Free forever. Prove the value.</p>
+
+      <a href="#" class="block w-full text-center py-2.5 px-4 rounded-lg border border-gray-700 text-gray-300 font-medium text-sm hover:bg-gray-800 transition mb-8">
+        Get started
+      </a>
+
+      <ul class="space-y-3 text-sm">
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">1,000</strong> actions / month</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">5</strong> agents</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">3</strong> policies per agent</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>All 5 guardrail scanners</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Quota &amp; circuit breaker</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Human-in-the-loop (10 pending)</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>7-day audit retention</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>1 webhook target</span></li>
+        <li class="flex items-start gap-2.5"><span class="dash mt-0.5">&mdash;</span><span class="text-gray-600">No envelope encryption</span></li>
+        <li class="flex items-start gap-2.5"><span class="dash mt-0.5">&mdash;</span><span class="text-gray-600">No tamper-evident logs</span></li>
+        <li class="flex items-start gap-2.5"><span class="dash mt-0.5">&mdash;</span><span class="text-gray-600">No budget caps</span></li>
+        <li class="flex items-start gap-2.5"><span class="dash mt-0.5">&mdash;</span><span class="text-gray-600">Sandbox API keys only</span></li>
+      </ul>
+    </div>
+
+    <!-- PRO (featured) -->
+    <div class="tier-card bg-gray-900 border-2 border-amber-500/60 rounded-2xl p-8 relative">
+      <div class="pro-badge absolute -top-3 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full text-xs font-bold text-white tracking-wide shadow-lg">
+        MOST POPULAR
+      </div>
+
+      <h2 class="text-lg font-semibold text-white mb-1">Pro</h2>
+      <div class="flex items-baseline gap-1 mb-1">
+        <span class="text-4xl font-extrabold">$2,500</span>
+        <span class="text-gray-500 text-sm">/month</span>
+      </div>
+      <p class="text-gray-500 text-sm mb-6">Production-ready. Compliance-grade.</p>
+
+      <a href="#" class="block w-full text-center py-2.5 px-4 rounded-lg bg-amber-500 text-gray-950 font-semibold text-sm hover:bg-amber-400 transition mb-8">
+        Talk to us
+      </a>
+
+      <ul class="space-y-3 text-sm">
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">50,000</strong> actions / month</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">25</strong> agents</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">10</strong> policies per agent</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>All 5 guardrail scanners</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Full control groups (incl. budget caps)</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Unlimited human-in-the-loop</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">90-day</strong> audit retention</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>5 webhook targets</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span class="text-amber-400 font-medium">Envelope encryption</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span class="text-amber-400 font-medium">Tamper-evident audit logs</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Full blueprint library</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>5 team seats</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Email support, 48hr SLA</span></li>
+        <li class="mt-2 pt-2 border-t border-gray-800 text-gray-500 text-xs">Overage: $0.03 / action above 50k</li>
+      </ul>
+    </div>
+
+    <!-- ENTERPRISE -->
+    <div class="tier-card bg-gray-900 border border-gray-800 rounded-2xl p-8">
+      <h2 class="text-lg font-semibold text-gray-300 mb-1">Enterprise</h2>
+      <div class="flex items-baseline gap-1 mb-1">
+        <span class="text-4xl font-extrabold">Custom</span>
+      </div>
+      <p class="text-gray-500 text-sm mb-6">Regulated industries. Full control.</p>
+
+      <a href="#" class="block w-full text-center py-2.5 px-4 rounded-lg border border-gray-700 text-gray-300 font-medium text-sm hover:bg-gray-800 transition mb-8">
+        Request pricing
+      </a>
+
+      <p class="text-xs text-gray-500 font-medium uppercase tracking-wider mb-3">Everything in Pro, plus:</p>
+      <ul class="space-y-3 text-sm">
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">Unlimited</strong> actions (volume discounts)</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">Unlimited</strong> agents</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span><strong class="text-white">1 year+</strong> audit retention</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>AI policy agent (NL &rarr; YAML)</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Custom scanner rules</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>BYOK encryption</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>SSO (SAML / OIDC)</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>On-prem deployment</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Unlimited team seats</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Custom policy authoring on onboarding</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>Dedicated Slack, 4hr SLA</span></li>
+        <li class="flex items-start gap-2.5"><span class="check mt-0.5">&#10003;</span><span>SOC 2 report access</span></li>
+      </ul>
+    </div>
+
+  </div>
+
+  <!-- Bottom note -->
+  <div class="max-w-6xl mx-auto px-6 pb-16 text-center">
+    <p class="text-gray-600 text-sm">
+      All plans include all 5 guardrail scanners (PII, secrets, injection, code, exfiltration), full YAML-to-Rego policy engine, and real-time SSE audit streaming.
+    </p>
+  </div>
+
+</body>
+</html>

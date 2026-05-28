@@ -10,6 +10,7 @@ import (
 	"github.com/onkernel/kernel/internal/approval"
 	"github.com/onkernel/kernel/internal/audit"
 	"github.com/onkernel/kernel/internal/auth"
+	"github.com/onkernel/kernel/internal/compliance"
 	"github.com/onkernel/kernel/internal/governance"
 )
 
@@ -250,6 +251,67 @@ func (h *ProxyHandler) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 		entries = filtered
 	}
 	json.NewEncoder(w).Encode(entries)
+}
+
+// HandleAuditReport serves the compliance export (Feature 2, ADR-0003).
+//
+//	GET /api/audit/report?scope=task&id=<chain_id>&format=general
+//
+// JWT-authenticated and customer-scoped: the tenant is derived from the JWT
+// (auth.CustomerIDKey) and NEVER from a request header — the store query is
+// scoped to that customer, so a caller asking for another tenant's chain gets
+// 404 (we don't even confirm the chain exists). This slice implements scope
+// `task` and format `general` only; other scopes/formats return 400 until
+// their specs land.
+func (h *ProxyHandler) HandleAuditReport(w http.ResponseWriter, r *http.Request) {
+	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
+	w.Header().Set("Content-Type", "application/json")
+	if customerID == "" {
+		w.WriteHeader(http.StatusUnauthorized)
+		json.NewEncoder(w).Encode(map[string]string{"error": "authentication required"})
+		return
+	}
+
+	scope := r.URL.Query().Get("scope")
+	id := r.URL.Query().Get("id")
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = compliance.FormatGeneral
+	}
+
+	if scope != "task" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "unsupported scope; only 'task' is available in v1"})
+		return
+	}
+	if id == "" {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "id is required (the task's chain_id)"})
+		return
+	}
+	if format != compliance.FormatGeneral {
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "unsupported format; only 'general' is available in v1"})
+		return
+	}
+
+	entries, err := h.AuditStore.ListByChain(customerID, id)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		json.NewEncoder(w).Encode(map[string]string{"error": "failed to load audit chain"})
+		return
+	}
+	if len(entries) == 0 {
+		// Empty means either the chain doesn't exist or it belongs to another
+		// tenant. Return 404 either way so cross-tenant probing can't confirm
+		// existence (matches the approval-handler tenant-isolation stance).
+		w.WriteHeader(http.StatusNotFound)
+		json.NewEncoder(w).Encode(map[string]string{"error": "no audit events found for this task in your account"})
+		return
+	}
+
+	report := compliance.RenderTaskReport(customerID, id, entries, time.Now().UTC())
+	json.NewEncoder(w).Encode(report)
 }
 
 // HandleToggleAuditTag toggles a tag on an audit entry

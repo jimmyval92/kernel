@@ -295,6 +295,88 @@ func (s *PgAuditStore) list(customerID string, anchors []string) ([]AuditEntry, 
 	return entries, nil
 }
 
+// ListByChain returns every audit event for a single chain (task), in
+// chronological order, scoped to the owning customer. Customer scoping is
+// enforced in the WHERE clause: a caller asking for another tenant's chain_id
+// gets an empty result, never another customer's rows. Used by the compliance
+// export (GET /api/audit/report?scope=task). No LIMIT — a task report must
+// contain the whole chain, and a single task's event count is bounded.
+func (s *PgAuditStore) ListByChain(customerID, chainID string) ([]AuditEntry, error) {
+	rows, err := s.db.Query(`
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, created_at
+		FROM audit_events
+		WHERE customer_id = $1 AND chain_id = $2
+		ORDER BY created_at ASC
+	`, customerID, chainID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []AuditEntry
+	for rows.Next() {
+		e, scanErr := scanAuditRow(rows)
+		if scanErr != nil {
+			continue
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
+// scanAuditRow decodes one audit_events row into an AuditEntry. The SELECT
+// column order must match the Scan order. Shared by the report read path.
+func scanAuditRow(rows *sql.Rows) (AuditEntry, error) {
+	var e AuditEntry
+	var resultJson, tagsJson, refsJson, rationaleJson []byte
+	var t time.Time
+	var amount sql.NullFloat64
+	var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver sql.NullString
+	var regAnchor pq.StringArray
+
+	if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &t); err != nil {
+		return AuditEntry{}, err
+	}
+
+	e.Timestamp = t.Format(time.RFC3339)
+	if scannedCustomerID.Valid {
+		e.CustomerID = scannedCustomerID.String
+	}
+	if workspaceID.Valid {
+		e.WorkspaceID = workspaceID.String
+	}
+	e.RegulatoryAnchor = []string(regAnchor)
+	if chainID.Valid {
+		e.ChainID = chainID.String
+	}
+	if amount.Valid {
+		e.Amount = amount.Float64
+	}
+	if currency.Valid {
+		e.Currency = currency.String
+	}
+	if reasoningTrace.Valid {
+		e.ReasoningTrace = reasoningTrace.String
+	}
+	if decisionSource.Valid {
+		e.DecisionSource = decisionSource.String
+	}
+	if approver.Valid {
+		e.Approver = approver.String
+	}
+	if len(resultJson) > 0 {
+		json.Unmarshal(resultJson, &e.Result)
+	}
+	if len(tagsJson) > 0 {
+		json.Unmarshal(tagsJson, &e.Tags)
+	}
+	if len(refsJson) > 0 && string(refsJson) != "null" {
+		json.Unmarshal(refsJson, &e.References)
+	}
+	e.Rationale = unmarshalRationale(rationaleJson)
+	return e, nil
+}
+
 type KPIs struct {
 	AllowCount        int `json:"allow_count"`
 	DenyCount         int `json:"deny_count"`

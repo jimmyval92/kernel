@@ -208,6 +208,7 @@ func main() {
 	// Audit & approvals
 	http.HandleFunc("/api/audit", auth.AuthMiddleware(pHandler.HandleListAudit))
 	http.HandleFunc("/api/audit/get", auth.AuthMiddleware(pHandler.HandleGetAuditLog))
+	http.HandleFunc("/api/audit/report", auth.AuthMiddleware(pHandler.HandleAuditReport))
 	http.HandleFunc("/api/audit/tag", auth.AuthMiddleware(pHandler.HandleToggleAuditTag))
 	http.HandleFunc("/api/approvals", auth.AuthMiddleware(pHandler.HandleListApprovals))
 	http.HandleFunc("/api/approvals/decision", auth.AuthMiddleware(pHandler.HandleApproveAction))

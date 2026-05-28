@@ -94,6 +94,27 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 	if workspaceID == "" {
 		workspaceID = h.CustomerStore.WorkspaceID(agent.CustomerID, "prod")
 	}
+
+	// Activation gate: a customer who hasn't been activated yet may freely use
+	// SANDBOX (the self-serve sandbox flow depends on this) but must NOT touch
+	// PRODUCTION until an admin flips `active`. This is the signup→activation
+	// gate and a billing-bypass guard — without it an ok_live_ key could execute
+	// prod actions before activation. Fail-closed: anything that isn't explicitly
+	// the customer's sandbox workspace is treated as prod (matches
+	// identity.KeyEnvForWorkspaceKind's "default to production" stance).
+	if activationGateBlocksProd(cust.Active, workspaceID, h.CustomerStore.WorkspaceID(agent.CustomerID, "sandbox")) {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+			Action: req.Action,
+			Result: "customer not yet activated for production",
+			Tags:   []string{"activation_gate", "blocked", "prod"},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Customer not yet activated for production. Sandbox remains available."})
+		return
+	}
+
 	usage, planErr := h.PlanManager.CheckActionAllowedWithOverride(r.Context(), workspaceID, cust.PlanTier, cust.ActionCeilingOverride)
 	if pe, ok := plan.IsPlanLimit(planErr); ok {
 		event := audit.EventPlanLimitExceeded
@@ -588,6 +609,18 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		TokenID: tok.ID,
 		Result:  resultMap,
 	})
+}
+
+// activationGateBlocksProd reports whether the production activation gate must
+// reject this request: a not-yet-activated customer hitting a production
+// workspace. Sandbox stays usable pre-activation, so the gate exempts only the
+// customer's own sandbox workspace. Fail-closed — any other workspace
+// (including the legacy empty→prod fallback) counts as production.
+func activationGateBlocksProd(active bool, workspaceID, sandboxWorkspaceID string) bool {
+	if active {
+		return false
+	}
+	return workspaceID != sandboxWorkspaceID
 }
 
 // inferIntentFromAction maps an action to its taxonomy category

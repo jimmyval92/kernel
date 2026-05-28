@@ -310,7 +310,9 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 	// Circuit Breaker (error threshold + short-term velocity)
 	if ok, msg := breaker.Check(); !ok {
-		audit.Log(audit.AuditEntry{Event: audit.EventCircuitTrip, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Result: msg})
+		// ADR-0002 — circuit breaker is a control-group control (GOV-C-01).
+		cbRationale := governance.ControlGroupBlock(req.Action, msg)
+		audit.Log(audit.AuditEntry{Event: audit.EventCircuitTrip, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Result: msg, Rationale: &cbRationale})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable) // Circuit open
 		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: msg})
@@ -352,10 +354,13 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		cg := h.Engine.GetControlGroup(p.ControlID)
 		if cg != nil {
 			if ok, err := h.ControlStore.CheckLimits(agent.ID, cg); !ok {
+				// ADR-0002 — Layer-2 control-group breach (GOV-C-01).
+				cgRationale := governance.ControlGroupBlock(req.Action, err.Error())
 				audit.Log(audit.AuditEntry{
 					Event: "blocked", ChainID: chainID, AgentID: agent.ID,
 					Action: req.Action, Result: fmt.Sprintf("Control Group Block: %s", err.Error()),
 					Tags: []string{"control_failure"},
+					Rationale: &cgRationale,
 				})
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusTooManyRequests)
@@ -378,9 +383,12 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 	// 6. Intent Enforcement Mode (Strict Scope restrictions -> DENY)
 	ok2, driftMsg := intent.EvaluateDrift(sess.Intent, req.Action, req.Target)
 	if !ok2 {
+		// ADR-0002 — Layer-2 intent boundary block (GOV-I-01).
+		intentRationale := governance.IntentDrift(sess.Intent, req.Action, req.Target, driftMsg)
 		audit.Log(audit.AuditEntry{
 			Event: "intent_drift", ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 			Action: req.Action, Result: driftMsg, Tags: []string{"suspicious"},
+			Rationale: &intentRationale,
 		})
 		audit.Log(audit.AuditEntry{
 			Event: "anomaly_detected", ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
@@ -453,11 +461,22 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 	// 9. Policy Denied
 	if !policyRes.Approved {
+		// ADR-0002 — Layer-3 policy denial. An explicit rule DENY (Verdict
+		// "DENY") is GOV-P-01; anything else (default_deny / no_policy_found —
+		// an action the agent never declared) is the proud zero-trust
+		// GOV-P-02 default-deny.
+		var denyRationale governance.Rationale
+		if policyRes.Verdict == "DENY" {
+			denyRationale = governance.PolicyDeny(req.Action, policyRes.DenialReason)
+		} else {
+			denyRationale = governance.DefaultDeny(req.Action)
+		}
 		audit.Log(audit.AuditEntry{
 			Event: audit.EventTokenDenied, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 			Action: req.Action, Amount: amount, Currency: currency,
 			ReasoningTrace: req.ReasoningTrace, Result: policyRes.DenialReason,
 			Alternatives: evaluatedAlts,
+			Rationale: &denyRationale,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -498,12 +517,15 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		// and override the channel here when set. See ADR-0001.
 		go h.dispatchRequireHumanNotifications(r.Context(), agent.CustomerID, agent, pending)
 
+		// ADR-0002 — Layer-3 HITL escalation (GOV-P-01, REQUIRE_HUMAN verdict).
+		escalationRationale := governance.PolicyRequireHuman(req.Action, policyRes.DenialReason)
 		audit.Log(audit.AuditEntry{
 			Event: audit.EventEscalated, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 			Action: req.Action, Amount: amount, Currency: currency,
 			Result:         fmt.Sprintf("approval_required: id %s", pending.ID),
 			ReasoningTrace: req.ReasoningTrace, Alternatives: evaluatedAlts,
 			DurationMs:     time.Since(startTime).Milliseconds(),
+			Rationale:      &escalationRationale,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
@@ -537,6 +559,10 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		executedTags = append(executedTags, "metered_overage")
 	}
 
+	// ADR-0002 — positive rationale for the executed/allowed path: every
+	// governance layer cleared. Shared by both executed audit sites below.
+	allowedRationale := governance.Allowed()
+
 	// 12. Forward to target webhook
 	resolved, resolveErr := h.resolveTarget(agent.CustomerID, req.Target)
 	if resolveErr != nil {
@@ -545,6 +571,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			Action: req.Action, Amount: amount, Currency: currency,
 			Result: "executed (no webhook configured, action approved)",
 			Tags:   executedTags,
+			Rationale: &allowedRationale,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(AgentActionResponse{
@@ -602,6 +629,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		Result:     string(logResult),
 		DurationMs: time.Since(startTime).Milliseconds(),
 		Tags:       executedTags,
+		Rationale:  &allowedRationale,
 	})
 
 	w.Header().Set("Content-Type", "application/json")
@@ -746,10 +774,13 @@ func (h *ProxyHandler) encryptResult(resultMap map[string]interface{}, customerI
 }
 
 func (h *ProxyHandler) respondControlBlock(w http.ResponseWriter, chainID string, agent *identity.Agent, action string, reason string, regulatoryAnchor []string) {
+	// ADR-0002 — Layer-2 control-group breach (GOV-C-01).
+	cgRationale := governance.ControlGroupBlock(action, reason)
 	audit.Log(audit.AuditEntry{
 		Event: audit.EventControlBlocked, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: regulatoryAnchor,
 		Action: action, Result: reason,
 		Tags: []string{"economic_governance"},
+		Rationale: &cgRationale,
 	})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)

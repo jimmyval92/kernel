@@ -111,3 +111,103 @@ func TestRationale_NilPersistsAsNull(t *testing.T) {
 		t.Errorf("Rationale = %+v, want nil for an event with no rationale", got[0].Rationale)
 	}
 }
+
+// TestRationale_AllLayersRoundTrip covers Feature 1: every governance layer's
+// builder produces the expected control_id and that rationale survives the
+// Postgres write/read round-trip. Mirrors the handler wiring in
+// handler_agent_action.go / handler_approval.go (intent drift, policy DENY,
+// default_deny, control group, REQUIRE_HUMAN, allow).
+func TestRationale_AllLayersRoundTrip(t *testing.T) {
+	store := rationaleTestStore(t)
+
+	cases := []struct {
+		name          string
+		customerID    string
+		event         Event
+		rationale     governance.Rationale
+		wantControlID string
+		wantVerdict   string
+	}{
+		{
+			name:          "intent_drift",
+			customerID:    "cust-intent",
+			event:         EventIntentDrift,
+			rationale:     governance.IntentDrift("payments", "delete_user", "user/42", "action not in intent scope"),
+			wantControlID: "GOV-I-01",
+			wantVerdict:   "BLOCKED",
+		},
+		{
+			name:          "policy_deny",
+			customerID:    "cust-policy-deny",
+			event:         EventTokenDenied,
+			rationale:     governance.PolicyDeny("wire_transfer", "policy_denial"),
+			wantControlID: "GOV-P-01",
+			wantVerdict:   "DENY",
+		},
+		{
+			name:          "require_human",
+			customerID:    "cust-require-human",
+			event:         EventEscalated,
+			rationale:     governance.PolicyRequireHuman("wire_transfer", ""),
+			wantControlID: "GOV-P-01",
+			wantVerdict:   "REQUIRE_HUMAN",
+		},
+		{
+			name:          "default_deny",
+			customerID:    "cust-default-deny",
+			event:         EventTokenDenied,
+			rationale:     governance.DefaultDeny("undeclared_action"),
+			wantControlID: "GOV-P-02",
+			wantVerdict:   "DENY",
+		},
+		{
+			name:          "control_group",
+			customerID:    "cust-control",
+			event:         EventControlBlocked,
+			rationale:     governance.ControlGroupBlock("charge_card", "spend cap exceeded"),
+			wantControlID: "GOV-C-01",
+			wantVerdict:   "BLOCKED",
+		},
+		{
+			name:          "allowed",
+			customerID:    "cust-allowed",
+			event:         EventActionExecuted,
+			rationale:     governance.Allowed(),
+			wantControlID: "", // clean ALLOW carries no control
+			wantVerdict:   "ALLOW",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := tc.rationale
+			if err := store.LogEvent(AuditEntry{
+				CustomerID: tc.customerID,
+				AgentID:    "agent-1",
+				Event:      tc.event,
+				Action:     "test_action",
+				Rationale:  &r,
+			}); err != nil {
+				t.Fatalf("LogEvent: %v", err)
+			}
+
+			got, err := store.List(tc.customerID)
+			if err != nil {
+				t.Fatalf("List: %v", err)
+			}
+			if len(got) != 1 {
+				t.Fatalf("List returned %d entries, want 1", len(got))
+			}
+			rg := got[0].Rationale
+			if rg == nil {
+				t.Fatal("Rationale did not round-trip: got nil")
+			}
+			if rg.ControlID != tc.wantControlID {
+				t.Errorf("ControlID = %q, want %q", rg.ControlID, tc.wantControlID)
+			}
+			if rg.Verdict != tc.wantVerdict {
+				t.Errorf("Verdict = %q, want %q", rg.Verdict, tc.wantVerdict)
+			}
+		})
+	}
+}

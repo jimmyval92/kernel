@@ -10,6 +10,7 @@ import (
 	"github.com/onkernel/kernel/internal/approval"
 	"github.com/onkernel/kernel/internal/audit"
 	"github.com/onkernel/kernel/internal/auth"
+	"github.com/onkernel/kernel/internal/governance"
 )
 
 func (h *ProxyHandler) HandleListApprovals(w http.ResponseWriter, r *http.Request) {
@@ -84,6 +85,8 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
+		// ADR-0002 — a human approval resolves the HITL gate to ALLOW.
+		approveRationale := governance.Allowed()
 		audit.Log(audit.AuditEntry{
 			Event:            audit.EventApproved,
 			ChainID:          req.ChainID,
@@ -97,6 +100,7 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			DecisionSource:   "manual",
 			Approver:         claims.Email,
 			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
+			Rationale:        &approveRationale,
 		})
 	} else {
 		if _, ok := h.ApprovalStore.Finalise(input.ID, false, ""); !ok {
@@ -104,6 +108,9 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			return
 		}
 
+		// ADR-0002 — a human rejection is a DENY decision at the policy/HITL
+		// layer (GOV-P-01). The reason becomes the rationale summary.
+		rejectRationale := governance.PolicyDeny(req.Action, "Human supervisor rejected: "+input.Reason)
 		audit.Log(audit.AuditEntry{
 			Event:            audit.EventRejected,
 			ChainID:          req.ChainID,
@@ -115,6 +122,7 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			DecisionSource:   "manual",
 			Approver:         claims.Email,
 			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
+			Rationale:        &rejectRationale,
 		})
 		json.NewEncoder(w).Encode(map[string]string{"status": "denied", "reason": input.Reason})
 	}

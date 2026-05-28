@@ -19,6 +19,19 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// #19 — agent registration must be authenticated and scoped to the JWT's
+	// customer. Previously customer_id came from an unauthenticated
+	// X-Customer-ID header, letting anyone register agents under any customer.
+	claims, ok := h.requireJWT(w, r)
+	if !ok {
+		return
+	}
+	customerID := claims.CustomerID
+	if customerID == "" {
+		http.Error(w, "authenticated token has no customer scope", http.StatusForbidden)
+		return
+	}
+
 	var req RegistrationRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request body", http.StatusBadRequest)
@@ -27,13 +40,6 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 
 	if req.ID == "" || req.Name == "" {
 		http.Error(w, "Missing agent ID or Name", http.StatusBadRequest)
-		return
-	}
-
-	// 0. Resolve Customer — MUST be provided via header, no defaults
-	customerID := r.Header.Get("X-Customer-ID")
-	if customerID == "" {
-		http.Error(w, "X-Customer-ID header is required", http.StatusBadRequest)
 		return
 	}
 
@@ -349,8 +355,13 @@ func (h *ProxyHandler) HandleListAgents(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 
-		if hdr := r.Header.Get("X-Customer-ID"); hdr != "" {
-			customerID = hdr
+		// #19 — customer_id comes ONLY from the authenticated JWT (set in
+		// context by auth.AuthMiddleware). A client-supplied X-Customer-ID
+		// header must NEVER widen scope: honoring it let an authenticated
+		// tenant create agents under any other customer's account.
+		if customerID == "" {
+			http.Error(w, "authentication required", http.StatusUnauthorized)
+			return
 		}
 
 		// Workspace-aware: default to prod for backwards compat. Pass

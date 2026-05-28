@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onkernel/kernel/internal/audit"
+	"github.com/onkernel/kernel/internal/customer"
 	"github.com/onkernel/kernel/internal/intent"
 	"github.com/onkernel/kernel/internal/plan"
 	"github.com/onkernel/kernel/internal/policy"
@@ -27,6 +28,29 @@ func (h *ProxyHandler) HandleCreateSession(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		audit.Log(audit.AuditEntry{Event: audit.EventTokenDenied, Result: err.Error()})
 		http.Error(w, "Unauthorised", http.StatusUnauthorized)
+		return
+	}
+
+	// #17 — honor the admin/activation gate at session creation too, so a
+	// blocked or unactivated customer can't even open a session on the 3-step
+	// flow. Fail-closed if the customer record can't be loaded.
+	cust, custErr := h.CustomerStore.GetCustomer(agent.CustomerID)
+	workspaceID := agent.WorkspaceID
+	if workspaceID == "" {
+		workspaceID = h.CustomerStore.WorkspaceID(agent.CustomerID, "prod")
+	}
+	sandboxWS := h.CustomerStore.WorkspaceID(agent.CustomerID, "sandbox")
+	var gateCust *customer.Customer
+	if custErr == nil {
+		gateCust = cust
+	}
+	if gate := customerGate(gateCust, workspaceID, sandboxWS); gate.Denied {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+			Result: gate.AuditMsg,
+			Tags:   gate.Tags,
+		})
+		http.Error(w, gate.Reason, gate.StatusCode)
 		return
 	}
 
@@ -104,6 +128,22 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 	if workspaceID == "" {
 		workspaceID = h.CustomerStore.WorkspaceID(agent.CustomerID, "prod")
 	}
+
+	// #17 — same admin + activation gate as /v1/agent-action. Without this the
+	// 3-step flow (sessions → tokens) issued tokens for blocked/unactivated
+	// customers that the atomic path would have refused.
+	sandboxWS := h.CustomerStore.WorkspaceID(agent.CustomerID, "sandbox")
+	if gate := customerGate(cust, workspaceID, sandboxWS); gate.Denied {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID, ChainID: chainID,
+			Action: req.Action,
+			Result: gate.AuditMsg,
+			Tags:   gate.Tags,
+		})
+		http.Error(w, gate.Reason, gate.StatusCode)
+		return
+	}
+
 	usage, planErr := h.PlanManager.CheckActionAllowedWithOverride(r.Context(), workspaceID, cust.PlanTier, cust.ActionCeilingOverride)
 	if pe, ok := plan.IsPlanLimit(planErr); ok {
 		event := audit.EventPlanLimitExceeded

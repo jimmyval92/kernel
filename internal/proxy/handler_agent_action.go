@@ -15,6 +15,7 @@ import (
 
 	"github.com/onkernel/kernel/internal/audit"
 	"github.com/onkernel/kernel/internal/crypto"
+	"github.com/onkernel/kernel/internal/customer"
 	"github.com/onkernel/kernel/internal/governance"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/intent"
@@ -73,21 +74,6 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Failed to retrieve customer"})
 		return
 	}
-	// Admin fast-fail: a blocked customer's requests die here, before any
-	// quota or policy check. The admin endpoints flip this bit; the audit
-	// trail captures who did it and when.
-	if cust.Blocked {
-		audit.Log(audit.AuditEntry{
-			Event: audit.EventBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID,
-			Action: req.Action,
-			Result: "customer is blocked (admin action)",
-			Tags:   []string{"admin", "blocked"},
-		})
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Customer account blocked"})
-		return
-	}
 	// Resolve workspace_id with a fallback to the customer's prod workspace
 	// for legacy agents predating B3 wiring. The fallback goes away in PR3
 	// when workspace_id flips to NOT NULL.
@@ -96,23 +82,20 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		workspaceID = h.CustomerStore.WorkspaceID(agent.CustomerID, "prod")
 	}
 
-	// Activation gate: a customer who hasn't been activated yet may freely use
-	// SANDBOX (the self-serve sandbox flow depends on this) but must NOT touch
-	// PRODUCTION until an admin flips `active`. This is the signup→activation
-	// gate and a billing-bypass guard — without it an ok_live_ key could execute
-	// prod actions before activation. Fail-closed: anything that isn't explicitly
-	// the customer's sandbox workspace is treated as prod (matches
-	// identity.KeyEnvForWorkspaceKind's "default to production" stance).
-	if activationGateBlocksProd(cust.Active, workspaceID, h.CustomerStore.WorkspaceID(agent.CustomerID, "sandbox")) {
+	// #17 — shared admin + activation authorization gate. Identical logic runs
+	// on every hot-path entrypoint (here, /v1/tokens, /v1/sessions) so a
+	// blocked/unactivated customer can't bypass it by choosing the 3-step flow.
+	sandboxWS := h.CustomerStore.WorkspaceID(agent.CustomerID, "sandbox")
+	if gate := customerGate(cust, workspaceID, sandboxWS); gate.Denied {
 		audit.Log(audit.AuditEntry{
 			Event: audit.EventBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
 			Action: req.Action,
-			Result: "customer not yet activated for production",
-			Tags:   []string{"activation_gate", "blocked", "prod"},
+			Result: gate.AuditMsg,
+			Tags:   gate.Tags,
 		})
 		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusForbidden)
-		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Customer not yet activated for production. Sandbox remains available."})
+		w.WriteHeader(gate.StatusCode)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: gate.Reason})
 		return
 	}
 
@@ -638,6 +621,58 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		TokenID: tok.ID,
 		Result:  resultMap,
 	})
+}
+
+// customerGateResult is the outcome of customerGate. Denied=false means the
+// request may proceed; otherwise the fields describe how to reject it. Kept
+// transport-agnostic (no http.ResponseWriter) so each call site renders its
+// own response envelope (AgentActionResponse vs http.Error) and audit row.
+type customerGateResult struct {
+	Denied     bool
+	Reason     string   // client-facing reason string
+	AuditMsg   string   // audit.AuditEntry.Result string
+	StatusCode int      // HTTP status to write
+	Tags       []string // audit tags
+}
+
+// customerGate is the shared admin + activation authorization gate applied on
+// every hot-path entrypoint — atomic /v1/agent-action AND the 3-step
+// /v1/sessions → /v1/tokens flow. Centralising it (#17) closes the bypass
+// where the gate only guarded the atomic path. Fail-closed: a nil customer is
+// denied.
+//
+//   - cust.Blocked            → admin block, applies to EVERY workspace.
+//   - not Active + prod ws     → production activation gate; sandbox stays
+//                                usable pre-activation.
+func customerGate(cust *customer.Customer, workspaceID, sandboxWorkspaceID string) customerGateResult {
+	if cust == nil {
+		return customerGateResult{
+			Denied:     true,
+			Reason:     "Customer account unavailable",
+			AuditMsg:   "customer record missing (fail-closed)",
+			StatusCode: http.StatusForbidden,
+			Tags:       []string{"blocked"},
+		}
+	}
+	if cust.Blocked {
+		return customerGateResult{
+			Denied:     true,
+			Reason:     "Customer account blocked",
+			AuditMsg:   "customer is blocked (admin action)",
+			StatusCode: http.StatusForbidden,
+			Tags:       []string{"admin", "blocked"},
+		}
+	}
+	if activationGateBlocksProd(cust.Active, workspaceID, sandboxWorkspaceID) {
+		return customerGateResult{
+			Denied:     true,
+			Reason:     "Customer not yet activated for production. Sandbox remains available.",
+			AuditMsg:   "customer not yet activated for production",
+			StatusCode: http.StatusForbidden,
+			Tags:       []string{"activation_gate", "blocked", "prod"},
+		}
+	}
+	return customerGateResult{}
 }
 
 // activationGateBlocksProd reports whether the production activation gate must

@@ -59,6 +59,15 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// #18 — tenant isolation. An approval may only be actioned by the customer
+	// that owns it; the approval ID alone must not let customer A approve or
+	// reject customer B's pending action. Respond 404 (not 403) so a
+	// cross-tenant caller can't even confirm the approval exists.
+	if req.CustomerID != claims.CustomerID {
+		http.Error(w, "Not found", http.StatusNotFound)
+		return
+	}
+
 	// Look up the agent's workspace_id so the resolution audit row carries
 	// the same workspace as the original escalation event. Without this, the
 	// approved/rejected rows have workspace_id='' and get DROPPED by the

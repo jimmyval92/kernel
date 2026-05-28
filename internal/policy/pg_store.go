@@ -115,6 +115,13 @@ func (s *PgPolicyStore) SavePolicy(p *AgentPolicy) error {
 	if regRefs == nil {
 		regRefs = []string{}
 	}
+	// Defense-in-depth tenant isolation: scope the ON CONFLICT update to the
+	// SAME customer. If a policy with this id already exists under a DIFFERENT
+	// customer_id, the WHERE makes the upsert a no-op (0 rows) instead of
+	// reassigning ownership / overwriting another tenant's policy. We then
+	// treat 0 rows-affected as a hard error. Same-customer upserts and fresh
+	// inserts are unaffected (both touch exactly 1 row). This backstops the
+	// handler-layer ownership check.
 	query := `
 		INSERT INTO policies (id, name, customer_id, workspace_id, agent_id, guardrail_id, control_id, rules_json, encryption_enabled, regulatory_refs)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -128,9 +135,17 @@ func (s *PgPolicyStore) SavePolicy(p *AgentPolicy) error {
 			rules_json = EXCLUDED.rules_json,
 			encryption_enabled = EXCLUDED.encryption_enabled,
 			regulatory_refs = EXCLUDED.regulatory_refs
+		WHERE policies.customer_id = EXCLUDED.customer_id
 	`
-	_, err := s.db.Exec(query, p.ID, p.Name, customerID, workspaceID, p.AgentID, guardrailID, controlID, rulesJSON, p.EncryptionEnabled, pq.Array(regRefs))
-	return err
+	res, err := s.db.Exec(query, p.ID, p.Name, customerID, workspaceID, p.AgentID, guardrailID, controlID, rulesJSON, p.EncryptionEnabled, pq.Array(regRefs))
+	if err != nil {
+		return err
+	}
+	if n, raErr := res.RowsAffected(); raErr == nil && n == 0 {
+		// A conflicting id owned by another customer was blocked by the WHERE.
+		return fmt.Errorf("policy %s is owned by a different customer; refusing cross-tenant overwrite", p.ID)
+	}
+	return nil
 }
 
 // nullableString is the policy-package local alias for database.NullString.

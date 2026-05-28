@@ -26,6 +26,7 @@ package audit
 // CLI and the W2.9 audit digest endpoint.
 
 import (
+	"bytes"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
@@ -38,6 +39,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/lib/pq"
 )
 
 // AuditSigner abstracts the Ed25519 signing operation. Production uses
@@ -313,18 +316,109 @@ func (c *ChainComputer) VerifyChain(db *sql.DB, customerID string) (firstBadSeq 
 	}
 	defer rows.Close()
 
-	// Genesis prev_hash = customer_id bytes.
-	prevHash := []byte(customerID)
-	for rows.Next() {
-		// Note: full verification requires reconstructing the AuditEntry
-		// from the row, canonicalising, and comparing hashes. Detail
-		// implementation lands with W2.8 onkernel-verify CLI — this
-		// scaffold returns -1 (chain intact) for now so the schema +
-		// signing path can ship Day 1 without the full verifier loop.
-		// TODO(W2.8): implement full row-reconstruction + hash compare
-		// + Ed25519 signature verify against public key.
-		_ = prevHash
-		_ = time.Now()
+	if c.signer == nil {
+		return -1, fmt.Errorf("audit chain: no signer configured; cannot verify signatures")
 	}
-	return -1, nil
+	pub := c.signer.Public()
+
+	// Genesis prev_hash = customer_id bytes (mirrors ComputeAndAppend).
+	prevHash := []byte(customerID)
+	expectedSeq := int64(1)
+
+	for rows.Next() {
+		var (
+			seq                      int64
+			storedHash, storedSig    []byte
+			id, agentID, event, action string
+			workspaceID, chainID     sql.NullString
+			amount                   sql.NullFloat64
+			currency, reasoningTrace sql.NullString
+			resultJson, tagsJson     []byte
+			decisionSource, approver sql.NullString
+			regAnchor                pq.StringArray
+			createdAt                time.Time
+		)
+		if err := rows.Scan(
+			&seq, &storedHash, &storedSig, &id, &workspaceID, &chainID, &agentID,
+			&event, &action, &amount, &currency, &reasoningTrace, &resultJson,
+			&tagsJson, &decisionSource, &approver, &regAnchor, &createdAt,
+		); err != nil {
+			return -1, fmt.Errorf("audit chain: scan row: %w", err)
+		}
+
+		// Check 1 — sequence monotonicity. A gap or out-of-order seq means a
+		// row was deleted or reordered.
+		if seq != expectedSeq {
+			return seq, nil
+		}
+
+		// Reconstruct the entry exactly as it was canonicalised at write time.
+		// Timestamp MUST be normalised identically to LogEvent
+		// (UTC + second precision) or the canonical form diverges and every
+		// row reads as tampered — see the LogEvent canonicalisation comment.
+		e := AuditEntry{
+			ID:         id,
+			CustomerID: customerID,
+			AgentID:    agentID,
+			Event:      Event(event),
+			Action:     action,
+			Timestamp:  createdAt.UTC().Truncate(time.Second).Format(time.RFC3339),
+		}
+		if workspaceID.Valid {
+			e.WorkspaceID = workspaceID.String
+		}
+		if chainID.Valid {
+			e.ChainID = chainID.String
+		}
+		if amount.Valid {
+			e.Amount = amount.Float64
+		}
+		if currency.Valid {
+			e.Currency = currency.String
+		}
+		if reasoningTrace.Valid {
+			e.ReasoningTrace = reasoningTrace.String
+		}
+		if decisionSource.Valid {
+			e.DecisionSource = decisionSource.String
+		}
+		if approver.Valid {
+			e.Approver = approver.String
+		}
+		e.RegulatoryAnchor = []string(regAnchor)
+		if len(resultJson) > 0 {
+			json.Unmarshal(resultJson, &e.Result)
+		}
+		if len(tagsJson) > 0 {
+			json.Unmarshal(tagsJson, &e.Tags)
+		}
+
+		// Check 2 — re-compute the chain hash and compare. A mismatch means a
+		// column that participates in the canonical form was mutated post-write.
+		canonical, cerr := CanonicalEntryJSON(e)
+		if cerr != nil {
+			return -1, fmt.Errorf("audit chain: canonical json seq %d: %w", seq, cerr)
+		}
+		h := sha256.New()
+		h.Write(canonical)
+		h.Write(prevHash)
+		h.Write([]byte(customerID))
+		if !bytes.Equal(h.Sum(nil), storedHash) {
+			return seq, nil
+		}
+
+		// Check 3 — the stored Ed25519 signature must verify against the
+		// signing public key. Catches a hash edited after signing, or a key
+		// mismatch (e.g. an ephemeral dev key used at write time).
+		if !ed25519.Verify(pub, storedHash, storedSig) {
+			return seq, nil
+		}
+
+		prevHash = storedHash
+		expectedSeq++
+	}
+	if err := rows.Err(); err != nil {
+		return -1, err
+	}
+	return -1, nil // chain intact
 }

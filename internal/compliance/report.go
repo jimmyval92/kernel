@@ -25,13 +25,18 @@ const FormatGeneral = "general"
 // top-level field once chain verification ships, without changing the Events
 // shape below.
 type Report struct {
-	Scope       string        `json:"scope"`        // "task"
-	ID          string        `json:"id"`           // chain_id
-	Format      string        `json:"format"`       // "general"
-	CustomerID  string        `json:"customer_id"`  // owning tenant (from JWT)
-	GeneratedAt string        `json:"generated_at"` // RFC3339, UTC
-	EventCount  int           `json:"event_count"`
-	Events      []ReportEvent `json:"events"`
+	Scope       string `json:"scope"`        // "task" | "agent"
+	ID          string `json:"id,omitempty"` // chain_id (task scope)
+	Format      string `json:"format"`       // "general"
+	CustomerID  string `json:"customer_id"`  // owning tenant (from JWT)
+	GeneratedAt string `json:"generated_at"` // RFC3339, UTC
+
+	// Agent-scope identifiers (omitted for task scope).
+	AgentID string `json:"agent_id,omitempty"`
+	Date    string `json:"date,omitempty"` // YYYY-MM-DD (UTC day)
+
+	EventCount int           `json:"event_count"`
+	Events     []ReportEvent `json:"events"`
 }
 
 // ReportEvent is one audit row flattened for the general format. Rationale
@@ -71,6 +76,38 @@ type ReportEvent struct {
 // ASC by created_at); the renderer preserves that order. `generatedAt` is
 // injected so the output is deterministic for tests.
 func RenderTaskReport(customerID, chainID string, entries []audit.AuditEntry, generatedAt time.Time) Report {
+	return Report{
+		Scope:       "task",
+		ID:          chainID,
+		Format:      FormatGeneral,
+		CustomerID:  customerID,
+		GeneratedAt: generatedAt.UTC().Format(time.RFC3339),
+		EventCount:  len(entries),
+		Events:      buildReportEvents(entries),
+	}
+}
+
+// RenderAgentDateReport builds the general-format report for one agent's
+// events on one UTC calendar day. Same flattening as the task report; only the
+// scope identifiers differ (agent_id + date instead of a chain id).
+func RenderAgentDateReport(customerID, agentID, date string, entries []audit.AuditEntry, generatedAt time.Time) Report {
+	return Report{
+		Scope:       "agent",
+		Format:      FormatGeneral,
+		CustomerID:  customerID,
+		GeneratedAt: generatedAt.UTC().Format(time.RFC3339),
+		AgentID:     agentID,
+		Date:        date,
+		EventCount:  len(entries),
+		Events:      buildReportEvents(entries),
+	}
+}
+
+// buildReportEvents flattens audit rows into the general-format event shape,
+// preserving input order. Rows with a structured rationale carry the full
+// control detail; legacy (NULL-rationale) rows fall back to event + result
+// text with a note. Shared by every scope's renderer.
+func buildReportEvents(entries []audit.AuditEntry) []ReportEvent {
 	events := make([]ReportEvent, 0, len(entries))
 	for _, e := range entries {
 		re := ReportEvent{
@@ -106,16 +143,7 @@ func RenderTaskReport(customerID, chainID string, entries []audit.AuditEntry, ge
 
 		events = append(events, re)
 	}
-
-	return Report{
-		Scope:       "task",
-		ID:          chainID,
-		Format:      FormatGeneral,
-		CustomerID:  customerID,
-		GeneratedAt: generatedAt.UTC().Format(time.RFC3339),
-		EventCount:  len(events),
-		Events:      events,
-	}
+	return events
 }
 
 // resultText renders an audit entry's Result (interface{}) as a string for the

@@ -324,6 +324,38 @@ func (s *PgAuditStore) ListByChain(customerID, chainID string) ([]AuditEntry, er
 	return entries, nil
 }
 
+// ListByAgentDate returns every audit event for one agent on one UTC calendar
+// day, chronological, scoped to the owning customer. `date` is YYYY-MM-DD; the
+// window is [date 00:00, date+1 00:00) in the DB's (UTC) timestamp space —
+// created_at is stored UTC-truncated by LogEvent, so a naive date comparison
+// is correct. Customer scoping lives in the WHERE clause, so a caller asking
+// for another tenant's agent gets an empty result. Used by the compliance
+// export (GET /api/audit/report?scope=agent).
+func (s *PgAuditStore) ListByAgentDate(customerID, agentID, date string) ([]AuditEntry, error) {
+	rows, err := s.db.Query(`
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, created_at
+		FROM audit_events
+		WHERE customer_id = $1 AND agent_id = $2
+		  AND created_at >= $3::date
+		  AND created_at <  ($3::date + INTERVAL '1 day')
+		ORDER BY created_at ASC
+	`, customerID, agentID, date)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []AuditEntry
+	for rows.Next() {
+		e, scanErr := scanAuditRow(rows)
+		if scanErr != nil {
+			continue
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
 // scanAuditRow decodes one audit_events row into an AuditEntry. The SELECT
 // column order must match the Scan order. Shared by the report read path.
 func scanAuditRow(rows *sql.Rows) (AuditEntry, error) {

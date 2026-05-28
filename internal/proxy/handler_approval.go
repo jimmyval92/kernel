@@ -256,62 +256,136 @@ func (h *ProxyHandler) HandleListAudit(w http.ResponseWriter, r *http.Request) {
 // HandleAuditReport serves the compliance export (Feature 2, ADR-0003).
 //
 //	GET /api/audit/report?scope=task&id=<chain_id>&format=general
+//	GET /api/audit/report?scope=agent&agent_id=<id>&date=<YYYY-MM-DD>&format=general
 //
 // JWT-authenticated and customer-scoped: the tenant is derived from the JWT
-// (auth.CustomerIDKey) and NEVER from a request header — the store query is
-// scoped to that customer, so a caller asking for another tenant's chain gets
-// 404 (we don't even confirm the chain exists). This slice implements scope
-// `task` and format `general` only; other scopes/formats return 400 until
-// their specs land.
+// (auth.CustomerIDKey) and NEVER from a request header — every store query is
+// scoped to that customer, so a caller asking for another tenant's chain/agent
+// gets 404 (we don't even confirm it exists).
+//
+// Output is JSON by default, or CSV when the request asks for it via either
+// `&as=csv` OR an `Accept: text/csv` header (the explicit param wins). CSV is
+// the event table only; report metadata travels in response headers.
+//
+// This slice implements scopes `task` and `agent` and format `general` only;
+// other scopes/formats return 400 until their specs land.
 func (h *ProxyHandler) HandleAuditReport(w http.ResponseWriter, r *http.Request) {
 	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
-	w.Header().Set("Content-Type", "application/json")
 	if customerID == "" {
-		w.WriteHeader(http.StatusUnauthorized)
-		json.NewEncoder(w).Encode(map[string]string{"error": "authentication required"})
+		writeReportError(w, http.StatusUnauthorized, "authentication required")
 		return
 	}
 
-	scope := r.URL.Query().Get("scope")
-	id := r.URL.Query().Get("id")
-	format := r.URL.Query().Get("format")
+	q := r.URL.Query()
+	scope := q.Get("scope")
+	format := q.Get("format")
 	if format == "" {
 		format = compliance.FormatGeneral
 	}
-
-	if scope != "task" {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "unsupported scope; only 'task' is available in v1"})
-		return
-	}
-	if id == "" {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "id is required (the task's chain_id)"})
-		return
-	}
 	if format != compliance.FormatGeneral {
-		w.WriteHeader(http.StatusBadRequest)
-		json.NewEncoder(w).Encode(map[string]string{"error": "unsupported format; only 'general' is available in v1"})
+		writeReportError(w, http.StatusBadRequest, "unsupported format; only 'general' is available in v1")
+		return
+	}
+	wantCSV := q.Get("as") == "csv" || strings.Contains(r.Header.Get("Accept"), "text/csv")
+
+	var (
+		report   compliance.Report
+		filename string
+	)
+
+	switch scope {
+	case "task":
+		id := q.Get("id")
+		if id == "" {
+			writeReportError(w, http.StatusBadRequest, "id is required (the task's chain_id)")
+			return
+		}
+		entries, err := h.AuditStore.ListByChain(customerID, id)
+		if err != nil {
+			writeReportError(w, http.StatusInternalServerError, "failed to load audit chain")
+			return
+		}
+		if len(entries) == 0 {
+			// Empty means the chain doesn't exist OR belongs to another tenant.
+			// Return 404 either way so cross-tenant probing can't confirm
+			// existence (matches the approval-handler tenant-isolation stance).
+			writeReportError(w, http.StatusNotFound, "no audit events found for this task in your account")
+			return
+		}
+		report = compliance.RenderTaskReport(customerID, id, entries, time.Now().UTC())
+		filename = "report-task-" + sanitizeFilenamePart(id)
+
+	case "agent":
+		agentID := q.Get("agent_id")
+		date := q.Get("date")
+		if agentID == "" {
+			writeReportError(w, http.StatusBadRequest, "agent_id is required for scope=agent")
+			return
+		}
+		if _, perr := time.Parse("2006-01-02", date); perr != nil {
+			writeReportError(w, http.StatusBadRequest, "date is required and must be YYYY-MM-DD")
+			return
+		}
+		entries, err := h.AuditStore.ListByAgentDate(customerID, agentID, date)
+		if err != nil {
+			writeReportError(w, http.StatusInternalServerError, "failed to load agent audit events")
+			return
+		}
+		if len(entries) == 0 {
+			// No events for this agent/day in the caller's account (covers the
+			// cross-tenant case too) → 404 without confirming the agent exists.
+			writeReportError(w, http.StatusNotFound, "no audit events found for this agent and date in your account")
+			return
+		}
+		report = compliance.RenderAgentDateReport(customerID, agentID, date, entries, time.Now().UTC())
+		filename = "report-agent-" + sanitizeFilenamePart(agentID) + "-" + date
+
+	default:
+		writeReportError(w, http.StatusBadRequest, "unsupported scope; use 'task' or 'agent'")
 		return
 	}
 
-	entries, err := h.AuditStore.ListByChain(customerID, id)
-	if err != nil {
-		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]string{"error": "failed to load audit chain"})
-		return
-	}
-	if len(entries) == 0 {
-		// Empty means either the chain doesn't exist or it belongs to another
-		// tenant. Return 404 either way so cross-tenant probing can't confirm
-		// existence (matches the approval-handler tenant-isolation stance).
-		w.WriteHeader(http.StatusNotFound)
-		json.NewEncoder(w).Encode(map[string]string{"error": "no audit events found for this task in your account"})
+	if wantCSV {
+		csvBytes, err := compliance.ToCSV(report)
+		if err != nil {
+			writeReportError(w, http.StatusInternalServerError, "failed to serialize CSV")
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+".csv\"")
+		w.Write(csvBytes)
 		return
 	}
 
-	report := compliance.RenderTaskReport(customerID, id, entries, time.Now().UTC())
+	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(report)
+}
+
+// writeReportError emits a JSON error envelope with the given status. All
+// report error paths are JSON regardless of the requested output format.
+func writeReportError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+// sanitizeFilenamePart strips anything outside [A-Za-z0-9._-] from a value
+// going into a Content-Disposition filename, preventing header injection and
+// odd filenames from customer-controlled ids.
+func sanitizeFilenamePart(s string) string {
+	out := make([]rune, 0, len(s))
+	for _, c := range s {
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '.', c == '_', c == '-':
+			out = append(out, c)
+		default:
+			out = append(out, '_')
+		}
+	}
+	if len(out) == 0 {
+		return "report"
+	}
+	return string(out)
 }
 
 // HandleToggleAuditTag toggles a tag on an audit entry

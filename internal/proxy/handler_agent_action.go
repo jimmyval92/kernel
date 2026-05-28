@@ -15,6 +15,7 @@ import (
 
 	"github.com/onkernel/kernel/internal/audit"
 	"github.com/onkernel/kernel/internal/crypto"
+	"github.com/onkernel/kernel/internal/governance"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/intent"
 	"github.com/onkernel/kernel/internal/plan"
@@ -673,10 +674,22 @@ func (h *ProxyHandler) respondSecurityBlock(w http.ResponseWriter, chainID strin
 		event = audit.EventBlocked
 	}
 
+	// ADR-0002 — attach the structured Decision Rationale for the blocking
+	// violation. The first violation is the one that tripped the block (the
+	// scanner short-circuits the request on the first hit per type). rawValue
+	// is "" — the scanner doesn't capture the matched substring yet; a
+	// masked-value preview is a documented fast-follow.
+	var rationale *governance.Rationale
+	if len(violations) > 0 {
+		r := governance.ScannerBlock(violations[0].Type, violations[0].Path, "")
+		rationale = &r
+	}
+
 	audit.Log(audit.AuditEntry{
 		Event: event, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: regulatoryAnchor,
 		Action: action, Result: fmt.Sprintf("layer: %s, violations: %v", layer, violations),
 		Tags: []string{"suspicious", layer},
+		Rationale: rationale,
 	})
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusForbidden)

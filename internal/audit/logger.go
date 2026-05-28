@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/onkernel/kernel/internal/governance"
 	"github.com/onkernel/kernel/internal/owasp"
 	"github.com/google/uuid"
 )
@@ -90,6 +91,12 @@ type AuditEntry struct {
 	References     []owasp.Reference      `json:"references,omitempty"`
 	DecisionSource string                 `json:"decision_source,omitempty"`
 	Approver       string                 `json:"approver,omitempty"`
+	// Rationale (ADR-0002) — structured Decision Rationale persisted into the
+	// audit_events.rationale JSONB column and rendered in the Log Inspector.
+	// Nil for events that carry no rationale (clean ALLOW, system events) and
+	// for legacy rows. DERIVED field: deliberately excluded from the hash
+	// chain's canonical form (see chain.go CanonicalEntryJSON).
+	Rationale *governance.Rationale `json:"rationale,omitempty"`
 }
 
 type AuditStore interface {

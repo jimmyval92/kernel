@@ -13,6 +13,7 @@ import (
 	"encoding/base64"
 	"log/slog"
 
+	"github.com/onkernel/kernel/internal/actioncontext"
 	"github.com/onkernel/kernel/internal/audit"
 	"github.com/onkernel/kernel/internal/crypto"
 	"github.com/onkernel/kernel/internal/customer"
@@ -157,9 +158,9 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			ChainID:    chainID,
 			AgentID:    agent.ID,
 			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
-			Action:     req.Action,
-			Result:     "Agent has no policies attached. Execution blocked — all agents must have at least one governing policy.",
-			Tags:       []string{"no_policy", "blocked"},
+			Action: req.Action,
+			Result: "Agent has no policies attached. Execution blocked — all agents must have at least one governing policy.",
+			Tags:   []string{"no_policy", "blocked"},
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -169,14 +170,14 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		})
 		return
 	}
-	pol := policies[0] // Use first policy for Layer 1 & 2 legacy lookups
+	pol := policies[0]                 // Use first policy for Layer 1 & 2 legacy lookups
 	policyAnchors = pol.RegulatoryRefs // W1.11 — anchors now in scope for all downstream audit events
 
 	// Audit: Authentication
 	audit.Log(audit.AuditEntry{
 		Event:   "auth_verified",
 		ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Action: req.Action,
-		Result:  "Agent authentication and API Key validation passed.",
+		Result: "Agent authentication and API Key validation passed.",
 	})
 
 	// --- LAYER 1: GUARDRAILS (Security) ---
@@ -243,7 +244,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			audit.Log(audit.AuditEntry{
 				Event:   "controls_checked",
 				ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Action: req.Action,
-				Result:  "Control Group economics checked. Limits and quotas are within bounds.",
+				Result: "Control Group economics checked. Limits and quotas are within bounds.",
 			})
 		}
 	}
@@ -280,7 +281,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			ChainID:    sess.ID,
 			AgentID:    agent.ID,
 			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
-			Result:     fmt.Sprintf("session_id: %s, intent: %s (Auto-created)", sess.ID, sess.Intent),
+			Result: fmt.Sprintf("session_id: %s, intent: %s (Auto-created)", sess.ID, sess.Intent),
 		})
 	}
 
@@ -342,7 +343,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 				audit.Log(audit.AuditEntry{
 					Event: "blocked", ChainID: chainID, AgentID: agent.ID,
 					Action: req.Action, Result: fmt.Sprintf("Control Group Block: %s", err.Error()),
-					Tags: []string{"control_failure"},
+					Tags:      []string{"control_failure"},
 					Rationale: &cgRationale,
 				})
 				w.Header().Set("Content-Type", "application/json")
@@ -429,18 +430,23 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 	}
 
 	audit.Log(audit.AuditEntry{
-		Event:   "policy_evaluated",
-		ChainID: chainID,
-		AgentID: agent.ID,
+		Event:      "policy_evaluated",
+		ChainID:    chainID,
+		AgentID:    agent.ID,
 		CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
-		Action:  req.Action,
-		Result:  "Governance Policy: Evaluation successful.",
+		Action: req.Action,
+		Result: "Governance Policy: Evaluation successful.",
 	})
 
 	scope := token.Scope{
 		ChainID: chainID, Action: req.Action, Target: req.Target,
 		Amount: amount, Currency: currency, Params: req.Params,
 	}
+
+	// ADR-0004 — build the structured per-action context once (redacts IBANs
+	// etc., truncates long SQL) and attach it to every outcome audit row
+	// below. nil for unregistered actions → NULL context column.
+	actionCtx := actioncontext.BuildContext(req.Action, req.Params)
 
 	// 9. Policy Denied
 	if !policyRes.Approved {
@@ -459,7 +465,8 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			Action: req.Action, Amount: amount, Currency: currency,
 			ReasoningTrace: req.ReasoningTrace, Result: policyRes.DenialReason,
 			Alternatives: evaluatedAlts,
-			Rationale: &denyRationale,
+			Rationale:    &denyRationale,
+			Context:      actionCtx,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
@@ -507,8 +514,9 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			Action: req.Action, Amount: amount, Currency: currency,
 			Result:         fmt.Sprintf("approval_required: id %s", pending.ID),
 			ReasoningTrace: req.ReasoningTrace, Alternatives: evaluatedAlts,
-			DurationMs:     time.Since(startTime).Milliseconds(),
-			Rationale:      &escalationRationale,
+			DurationMs: time.Since(startTime).Milliseconds(),
+			Rationale:  &escalationRationale,
+			Context:    actionCtx,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
@@ -532,6 +540,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		ReasoningTrace: req.ReasoningTrace, Result: fmt.Sprintf("token_id: %s", tok.ID),
 		Alternatives: evaluatedAlts,
 		DurationMs:   time.Since(startTime).Milliseconds(),
+		Context:      actionCtx,
 	})
 
 	// Overage tagging: any successful executed-action under Pro tier overage
@@ -552,9 +561,10 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		audit.Log(audit.AuditEntry{
 			Event: audit.EventActionExecuted, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 			Action: req.Action, Amount: amount, Currency: currency,
-			Result: "executed (no webhook configured, action approved)",
-			Tags:   executedTags,
+			Result:    "executed (no webhook configured, action approved)",
+			Tags:      executedTags,
 			Rationale: &allowedRationale,
+			Context:   actionCtx,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(AgentActionResponse{
@@ -613,6 +623,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		DurationMs: time.Since(startTime).Milliseconds(),
 		Tags:       executedTags,
 		Rationale:  &allowedRationale,
+		Context:    actionCtx,
 	})
 
 	w.Header().Set("Content-Type", "application/json")
@@ -643,7 +654,7 @@ type customerGateResult struct {
 //
 //   - cust.Blocked            → admin block, applies to EVERY workspace.
 //   - not Active + prod ws     → production activation gate; sandbox stays
-//                                usable pre-activation.
+//     usable pre-activation.
 func customerGate(cust *customer.Customer, workspaceID, sandboxWorkspaceID string) customerGateResult {
 	if cust == nil {
 		return customerGateResult{
@@ -751,7 +762,7 @@ func (h *ProxyHandler) respondSecurityBlock(w http.ResponseWriter, chainID strin
 	audit.Log(audit.AuditEntry{
 		Event: event, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: regulatoryAnchor,
 		Action: action, Result: fmt.Sprintf("layer: %s, violations: %v", layer, violations),
-		Tags: []string{"suspicious", layer},
+		Tags:      []string{"suspicious", layer},
 		Rationale: rationale,
 	})
 	w.Header().Set("Content-Type", "application/json")
@@ -814,7 +825,7 @@ func (h *ProxyHandler) respondControlBlock(w http.ResponseWriter, chainID string
 	audit.Log(audit.AuditEntry{
 		Event: audit.EventControlBlocked, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: regulatoryAnchor,
 		Action: action, Result: reason,
-		Tags: []string{"economic_governance"},
+		Tags:      []string{"economic_governance"},
 		Rationale: &cgRationale,
 	})
 	w.Header().Set("Content-Type", "application/json")

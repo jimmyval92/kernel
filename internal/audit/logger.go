@@ -5,9 +5,10 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
+	"github.com/onkernel/kernel/internal/actioncontext"
 	"github.com/onkernel/kernel/internal/governance"
 	"github.com/onkernel/kernel/internal/owasp"
-	"github.com/google/uuid"
 )
 
 // GlobalStore is the PostgreSQL audit store, set at startup. Must be non-nil before any Log() call.
@@ -16,25 +17,25 @@ var GlobalStore *PgAuditStore
 type Event string
 
 const (
-	EventTokenIssued    Event = "token_issued"
-	EventTokenDenied    Event = "token_denied"
-	EventActionExecuted Event = "action_executed"
-	EventPolicyDenial   Event = "policy_denial"
-	EventBlocked        Event = "blocked"
-	EventCircuitTrip    Event = "circuit_trip"
-	EventEscalated      Event = "escalated"
-	EventApproved       Event = "approved"
-	EventRejected       Event = "rejected"
-	EventAnomaly        Event = "anomaly_detected"
-	EventIntentDrift    Event = "intent_drift"
-	EventPIIDetected    Event = "pii_detected"
-	EventSecretBlocked  Event = "secret_blocked"
+	EventTokenIssued     Event = "token_issued"
+	EventTokenDenied     Event = "token_denied"
+	EventActionExecuted  Event = "action_executed"
+	EventPolicyDenial    Event = "policy_denial"
+	EventBlocked         Event = "blocked"
+	EventCircuitTrip     Event = "circuit_trip"
+	EventEscalated       Event = "escalated"
+	EventApproved        Event = "approved"
+	EventRejected        Event = "rejected"
+	EventAnomaly         Event = "anomaly_detected"
+	EventIntentDrift     Event = "intent_drift"
+	EventPIIDetected     Event = "pii_detected"
+	EventSecretBlocked   Event = "secret_blocked"
 	EventSecurityBlocked Event = "security_blocked"
-	EventControlBlocked Event = "control_blocked"
+	EventControlBlocked  Event = "control_blocked"
 
 	// Encryption Events
-	EventKeyRegistered  Event = "key_registered"
-	EventDataEncrypted  Event = "data_fetched_encrypted"
+	EventKeyRegistered Event = "key_registered"
+	EventDataEncrypted Event = "data_fetched_encrypted"
 
 	// Configuration Events (Audit of the Auditor)
 	EventAgentCreated    Event = "agent_registered"
@@ -64,39 +65,45 @@ const (
 )
 
 type AuditEntry struct {
-	ID             string      `json:"id"`
-	CustomerID     string      `json:"customer_id,omitempty"`
+	ID         string `json:"id"`
+	CustomerID string `json:"customer_id,omitempty"`
 	// WorkspaceID is the sandbox-or-prod workspace the event belongs to.
 	// Nullable in the DB until PR3 NOT NULL flip; system events that
 	// pre-date workspaces or aren't scoped to one leave it empty.
-	WorkspaceID    string      `json:"workspace_id,omitempty"`
+	WorkspaceID string `json:"workspace_id,omitempty"`
 	// RegulatoryAnchor (W1.11) — canonical regulatory anchors this event is
 	// mapped to. Inherited from the policy's RegulatoryRefs at verdict time
 	// (every verdict type — ALLOW, DENY, REQUIRE_HUMAN, BLOCKED — propagates
 	// the anchors). Stored as TEXT[] in `audit_events.regulatory_anchor`
 	// with a GIN index for the OR-semantics filter on `GET /api/audit`.
-	RegulatoryAnchor []string `json:"regulatory_anchor,omitempty"`
-	ChainID        string      `json:"chain_id,omitempty"`
-	Timestamp      string      `json:"timestamp"`
-	Event          Event       `json:"event"`
-	AgentID        string                 `json:"agent_id,omitempty"`
-	Action         string                 `json:"action,omitempty"`
-	Amount         float64                `json:"amount,omitempty"`
-	Currency       string                 `json:"currency,omitempty"`
-	Result         interface{}            `json:"result,omitempty"`
-	ReasoningTrace string                 `json:"reasoning_trace,omitempty"`
-	Alternatives   []map[string]interface{} `json:"alternatives,omitempty"`
-	DurationMs     int64                  `json:"duration_ms,omitempty"`
-	Tags           []string               `json:"tags,omitempty"`
-	References     []owasp.Reference      `json:"references,omitempty"`
-	DecisionSource string                 `json:"decision_source,omitempty"`
-	Approver       string                 `json:"approver,omitempty"`
+	RegulatoryAnchor []string                 `json:"regulatory_anchor,omitempty"`
+	ChainID          string                   `json:"chain_id,omitempty"`
+	Timestamp        string                   `json:"timestamp"`
+	Event            Event                    `json:"event"`
+	AgentID          string                   `json:"agent_id,omitempty"`
+	Action           string                   `json:"action,omitempty"`
+	Amount           float64                  `json:"amount,omitempty"`
+	Currency         string                   `json:"currency,omitempty"`
+	Result           interface{}              `json:"result,omitempty"`
+	ReasoningTrace   string                   `json:"reasoning_trace,omitempty"`
+	Alternatives     []map[string]interface{} `json:"alternatives,omitempty"`
+	DurationMs       int64                    `json:"duration_ms,omitempty"`
+	Tags             []string                 `json:"tags,omitempty"`
+	References       []owasp.Reference        `json:"references,omitempty"`
+	DecisionSource   string                   `json:"decision_source,omitempty"`
+	Approver         string                   `json:"approver,omitempty"`
 	// Rationale (ADR-0002) — structured Decision Rationale persisted into the
 	// audit_events.rationale JSONB column and rendered in the Log Inspector.
 	// Nil for events that carry no rationale (clean ALLOW, system events) and
 	// for legacy rows. DERIVED field: deliberately excluded from the hash
 	// chain's canonical form (see chain.go CanonicalEntryJSON).
 	Rationale *governance.Rationale `json:"rationale,omitempty"`
+	// Context (ADR-0004) — structured per-action snapshot (amounts,
+	// beneficiaries, redacted IBANs, truncated SQL) persisted into the
+	// audit_events.context JSONB column. Nil for unregistered actions, system
+	// events, and legacy rows. DERIVED field: like Rationale, excluded from the
+	// hash chain's canonical form (chain.go CanonicalEntryJSON).
+	Context *actioncontext.Context `json:"context,omitempty"`
 }
 
 type AuditStore interface {

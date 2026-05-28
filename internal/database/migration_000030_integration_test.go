@@ -62,27 +62,40 @@ func TestMigration000030_PendingApprovalsWorkspaceID(t *testing.T) {
 
 	m := newMigrator(t, db)
 
-	// Up to latest — column present.
+	// Ensure we start from latest so Migrate(N) has a clean version to move
+	// from regardless of the DB's prior state.
 	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
 		t.Fatalf("up: %v", err)
 	}
+
+	// Target version 30 EXPLICITLY rather than Steps(-1): this test must
+	// exercise 000030 specifically, not "whatever the latest migration is" —
+	// otherwise adding 000031+ silently re-points it at the wrong migration.
+	if err := m.Migrate(30); err != nil && err != migrate.ErrNoChange {
+		t.Fatalf("migrate to 30: %v", err)
+	}
 	if !columnExists(t, db, "pending_approvals", "workspace_id") {
-		t.Fatal("after up: pending_approvals.workspace_id missing")
+		t.Fatal("at v30: pending_approvals.workspace_id missing (up failed)")
 	}
 
-	// Step down one migration (rolls back 000030) — column gone.
-	if err := m.Steps(-1); err != nil {
-		t.Fatalf("down 1: %v", err)
+	// Down to 29 — 000030's down must drop the column.
+	if err := m.Migrate(29); err != nil {
+		t.Fatalf("migrate to 29: %v", err)
 	}
 	if columnExists(t, db, "pending_approvals", "workspace_id") {
-		t.Fatal("after down: pending_approvals.workspace_id still present")
+		t.Fatal("at v29: pending_approvals.workspace_id still present (down failed)")
 	}
 
-	// Re-apply — column back. Leaves the schema at latest for sibling tests.
-	if err := m.Steps(1); err != nil {
-		t.Fatalf("re-up: %v", err)
+	// Back up to 30 — re-applies cleanly.
+	if err := m.Migrate(30); err != nil {
+		t.Fatalf("migrate back to 30: %v", err)
 	}
 	if !columnExists(t, db, "pending_approvals", "workspace_id") {
-		t.Fatal("after re-up: pending_approvals.workspace_id missing")
+		t.Fatal("at v30 again: pending_approvals.workspace_id missing (re-up failed)")
+	}
+
+	// Restore latest so sibling tests see the full schema.
+	if err := m.Up(); err != nil && err != migrate.ErrNoChange {
+		t.Fatalf("restore latest: %v", err)
 	}
 }

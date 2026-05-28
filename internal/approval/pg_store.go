@@ -115,11 +115,18 @@ func (s *PgApprovalStore) Finalise(id string, approved bool, tokenID string) (*R
 }
 
 func (s *PgApprovalStore) ListPending(customerID string) []*Request {
+	// workspace_id is resolved via COALESCE(stored column, agent's workspace)
+	// so the value is correct whether or not the column has been populated on
+	// the row yet (Feature 10). LEFT JOIN so a row whose agent was deleted
+	// still lists (with whatever the stored column holds, or '').
 	rows, err := s.db.Query(`
-		SELECT id, chain_id, customer_id, agent_id, action, scope, status, created_at, expires_at, regulatory_anchor
-		FROM pending_approvals
-		WHERE status = $1 AND expires_at > $2 AND ($3 = '' OR customer_id = $3)
-		ORDER BY created_at DESC
+		SELECT pa.id, pa.chain_id, pa.customer_id, pa.agent_id, pa.action, pa.scope, pa.status,
+		       pa.created_at, pa.expires_at, pa.regulatory_anchor,
+		       COALESCE(pa.workspace_id, a.workspace_id, '') AS workspace_id
+		FROM pending_approvals pa
+		LEFT JOIN agents a ON a.id = pa.agent_id
+		WHERE pa.status = $1 AND pa.expires_at > $2 AND ($3 = '' OR pa.customer_id = $3)
+		ORDER BY pa.created_at DESC
 	`, string(StatusPending), time.Now(), customerID)
 
 	if err != nil {
@@ -134,14 +141,16 @@ func (s *PgApprovalStore) ListPending(customerID string) []*Request {
 		var scopeJson []byte
 		var status string
 		var regAnchor pq.StringArray
+		var workspaceID string
 
-		err := rows.Scan(&req.ID, &chainID, &req.CustomerID, &req.AgentID, &req.Action, &scopeJson, &status, &req.CreatedAt, &req.ExpiresAt, &regAnchor)
+		err := rows.Scan(&req.ID, &chainID, &req.CustomerID, &req.AgentID, &req.Action, &scopeJson, &status, &req.CreatedAt, &req.ExpiresAt, &regAnchor, &workspaceID)
 		if err == nil {
 			if len(scopeJson) > 0 {
 				json.Unmarshal(scopeJson, &req.Scope)
 			}
 			req.Status = Status(status)
 			req.RegulatoryAnchor = []string(regAnchor)
+			req.WorkspaceID = workspaceID
 			if chainID.Valid { req.ChainID = chainID.String }
 			pending = append(pending, &req)
 		}

@@ -21,6 +21,12 @@ type Request struct {
 	ID         string      `json:"id"`
 	ChainID    string      `json:"chain_id"`
 	CustomerID string      `json:"customer_id"`
+	// WorkspaceID is the sandbox|prod workspace the approval belongs to,
+	// inherited from its agent. Lets /api/approvals honor X-Workspace-Kind
+	// (Feature 10). Resolved at read time (COALESCE of the stored column and
+	// the agent's workspace) so it's correct even for rows written before the
+	// column is populated. Empty on the in-memory store.
+	WorkspaceID string      `json:"workspace_id,omitempty"`
 	AgentID    string      `json:"agent_id"`
 	Action     string      `json:"action"`
 	Scope      token.Scope `json:"scope"`

@@ -21,6 +21,23 @@ func (h *ProxyHandler) HandleListApprovals(w http.ResponseWriter, r *http.Reques
 	if list == nil {
 		list = []*approval.Request{}
 	}
+
+	// Workspace filter (Feature 10) — same shape as HandleListAgents /
+	// HandleListPolicies / HandleListAudit. Header absent → return all;
+	// "sandbox"|"prod" → only approvals in that workspace. Rows with an
+	// unresolved (empty) workspace_id drop out of any kind-specific filter,
+	// which is the intended behaviour — "show everything" omits the header.
+	if kind := r.Header.Get("X-Workspace-Kind"); kind == "sandbox" || kind == "prod" {
+		wantWS := h.CustomerStore.WorkspaceID(customerID, kind)
+		filtered := make([]*approval.Request, 0, len(list))
+		for _, req := range list {
+			if req.WorkspaceID == wantWS {
+				filtered = append(filtered, req)
+			}
+		}
+		list = filtered
+	}
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(list)
 }

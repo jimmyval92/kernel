@@ -152,6 +152,12 @@ func SeedSandbox(
 		event := pickDemoEvent(r)
 		audit.Log(audit.AuditEntry{
 			ID:          uuid.New().String(),
+			// Task #16 — each synthetic event is its own atomic task, so it
+			// gets a real chain_id (a fresh UUID, as the atomic action path
+			// does). Previously ChainID was left empty, so every seeded row
+			// shared the zero-value chain id and the dashboard grouped them
+			// into one bogus "chain".
+			ChainID:     uuid.New().String(),
 			Timestamp:   ts.Format(time.RFC3339),
 			Event:       event.event,
 			AgentID:     spec.id,

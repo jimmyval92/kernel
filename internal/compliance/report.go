@@ -35,8 +35,26 @@ type Report struct {
 	AgentID string `json:"agent_id,omitempty"`
 	Date    string `json:"date,omitempty"` // YYYY-MM-DD (UTC day)
 
+	// Attestation is the cryptographic integrity proof for the customer's
+	// audit chain at report time. Nil when verification wasn't run (e.g. a
+	// renderer used directly in a unit test); the handler always sets it.
+	Attestation *Attestation `json:"attestation,omitempty"`
+
 	EventCount int           `json:"event_count"`
 	Events     []ReportEvent `json:"events"`
+}
+
+// Attestation is the tamper-evidence header embedded in a compliance report.
+// It attests the integrity of the report's customer's whole signed audit chain
+// (not just the rows shown): a verifier re-computed every chain hash and
+// Ed25519 signature. chain_intact=false means a row was mutated, deleted, or
+// reordered — first_bad_seq points at the earliest break.
+type Attestation struct {
+	ChainIntact           bool   `json:"chain_intact"`
+	FirstBadSeq           int64  `json:"first_bad_seq,omitempty"` // omitted when intact
+	RowsVerified          int    `json:"rows_verified"`
+	SigningKeyFingerprint string `json:"signing_key_fingerprint"`
+	VerifiedAt            string `json:"verified_at"` // RFC3339, UTC
 }
 
 // ReportEvent is one audit row flattened for the general format. Rationale

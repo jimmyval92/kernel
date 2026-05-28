@@ -98,6 +98,59 @@ func TestToCSV_Shape(t *testing.T) {
 	}
 }
 
+// TestToCSV_AttestationCommentBlock verifies that when a report carries an
+// attestation, ToCSV prepends a `#`-comment metadata block AND the event table
+// below it still parses cleanly when the reader skips comments.
+func TestToCSV_AttestationCommentBlock(t *testing.T) {
+	entries := []audit.AuditEntry{
+		{Timestamp: "2026-05-28T10:00:00Z", Event: audit.EventActionExecuted, AgentID: "bot-1", Action: "noop", Result: "ok"},
+	}
+	rep := RenderAgentDateReport("acme", "bot-1", "2026-05-28", entries, time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC))
+	rep.Attestation = &Attestation{
+		ChainIntact:           true,
+		RowsVerified:          7,
+		SigningKeyFingerprint: "deadbeefcafe1234",
+		VerifiedAt:            "2026-05-28T12:00:00Z",
+	}
+
+	raw, err := ToCSV(rep)
+	if err != nil {
+		t.Fatalf("ToCSV: %v", err)
+	}
+	out := string(raw)
+
+	for _, want := range []string{
+		"# Kernel Compliance Report",
+		"# scope: agent",
+		"# attestation.chain_intact: true",
+		"# attestation.rows_verified: 7",
+		"# attestation.signing_key_fingerprint: deadbeefcafe1234",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("CSV missing comment line %q\n---\n%s", want, out)
+		}
+	}
+	// An intact chain must NOT emit a first_bad_seq line.
+	if strings.Contains(out, "first_bad_seq") {
+		t.Errorf("intact attestation should omit first_bad_seq:\n%s", out)
+	}
+
+	// The table below the comment block must still parse when comments are
+	// skipped, yielding header + 1 event row.
+	rdr := csv.NewReader(strings.NewReader(out))
+	rdr.Comment = '#'
+	recs, err := rdr.ReadAll()
+	if err != nil {
+		t.Fatalf("parse CSV with comments skipped: %v", err)
+	}
+	if len(recs) != 2 {
+		t.Fatalf("got %d records, want 2 (header + 1 event)", len(recs))
+	}
+	if recs[0][0] != "timestamp" {
+		t.Errorf("header[0] = %q, want timestamp", recs[0][0])
+	}
+}
+
 // TestRenderAgentDateReport_Header locks the agent-scope identifiers.
 func TestRenderAgentDateReport_Header(t *testing.T) {
 	rep := RenderAgentDateReport("acme", "bot-9", "2026-05-28", nil, time.Date(2026, 5, 28, 12, 0, 0, 0, time.UTC))

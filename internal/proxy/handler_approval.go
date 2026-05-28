@@ -345,6 +345,17 @@ func (h *ProxyHandler) HandleAuditReport(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// Attestation: verify the customer's signed audit chain and embed the
+	// tamper-evidence proof. A verification error (e.g. no signer configured)
+	// fails the request — a compliance report must never claim integrity it
+	// hasn't cryptographically checked.
+	att, attErr := h.buildAttestation(customerID)
+	if attErr != nil {
+		writeReportError(w, http.StatusInternalServerError, "failed to verify audit chain for attestation")
+		return
+	}
+	report.Attestation = &att
+
 	if wantCSV {
 		csvBytes, err := compliance.ToCSV(report)
 		if err != nil {
@@ -359,6 +370,48 @@ func (h *ProxyHandler) HandleAuditReport(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(report)
+}
+
+// buildAttestation verifies the customer's signed audit chain and assembles
+// the report attestation header. rows_verified is the whole signed-chain row
+// count when intact, or the count of rows that verified before the first break
+// when tampered. Any verification/fingerprint/count error is returned so the
+// handler can fail closed rather than emit an unattested report.
+func (h *ProxyHandler) buildAttestation(customerID string) (compliance.Attestation, error) {
+	firstBad, err := h.AuditStore.VerifyChain(customerID)
+	if err != nil {
+		return compliance.Attestation{}, err
+	}
+	fingerprint, err := h.AuditStore.SigningKeyFingerprint()
+	if err != nil {
+		return compliance.Attestation{}, err
+	}
+	total, err := h.AuditStore.ChainRowCount(customerID)
+	if err != nil {
+		return compliance.Attestation{}, err
+	}
+
+	intact := firstBad == -1
+	rowsVerified := total
+	if !intact {
+		// firstBad is the 1-based seq of the first failing row; rows 1..firstBad-1
+		// verified successfully.
+		rowsVerified = int(firstBad) - 1
+		if rowsVerified < 0 {
+			rowsVerified = 0
+		}
+	}
+
+	att := compliance.Attestation{
+		ChainIntact:           intact,
+		RowsVerified:          rowsVerified,
+		SigningKeyFingerprint: fingerprint,
+		VerifiedAt:            time.Now().UTC().Format(time.RFC3339),
+	}
+	if !intact {
+		att.FirstBadSeq = firstBad
+	}
+	return att, nil
 }
 
 // writeReportError emits a JSON error envelope with the given status. All

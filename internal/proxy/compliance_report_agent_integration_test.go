@@ -12,6 +12,7 @@ package proxy_test
 
 import (
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -113,12 +114,23 @@ func TestComplianceReport_AgentDay(t *testing.T) {
 	if !strings.Contains(ctypeCSV, "text/csv") {
 		t.Errorf("CSV Content-Type = %q, want text/csv", ctypeCSV)
 	}
-	lines := strings.Split(strings.TrimRight(string(bodyCSV), "\n"), "\n")
-	if len(lines) != 3 { // header + 2 events
-		t.Fatalf("CSV has %d lines, want 3 (header + 2 events); body=%q", len(lines), bodyCSV)
+	// The endpoint embeds the attestation as a leading `#`-comment block
+	// (slice 4); the event table follows. Assert the block is present, then
+	// parse the table with comments skipped.
+	if !strings.Contains(string(bodyCSV), "# attestation.chain_intact:") {
+		t.Errorf("CSV missing attestation comment block; body=%q", bodyCSV)
 	}
-	if !strings.HasPrefix(lines[0], "timestamp,event,agent_id,action,control_id") {
-		t.Errorf("CSV header unexpected: %q", lines[0])
+	rdr := csv.NewReader(strings.NewReader(string(bodyCSV)))
+	rdr.Comment = '#'
+	recs, err := rdr.ReadAll()
+	if err != nil {
+		t.Fatalf("parse CSV (comments skipped): %v", err)
+	}
+	if len(recs) != 3 { // header + 2 events
+		t.Fatalf("CSV table has %d records, want 3 (header + 2 events)", len(recs))
+	}
+	if recs[0][0] != "timestamp" {
+		t.Errorf("CSV header[0] = %q, want timestamp", recs[0][0])
 	}
 
 	// CSV via Accept header (no as= param).

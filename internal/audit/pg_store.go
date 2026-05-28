@@ -32,6 +32,38 @@ func (s *PgAuditStore) SetChainComputer(c *ChainComputer) {
 	s.chain = c
 }
 
+// VerifyChain verifies the customer's tamper-evident audit chain, returning the
+// 1-based seq of the first bad row, or -1 if the chain is intact. Delegates to
+// the configured chain computer. Errors if no chain computer/signer is wired
+// (so a compliance attestation is never silently "intact" without crypto).
+func (s *PgAuditStore) VerifyChain(customerID string) (int64, error) {
+	if s.chain == nil {
+		return -1, fmt.Errorf("audit: no chain computer configured; cannot verify chain")
+	}
+	return s.chain.VerifyChain(s.db, customerID)
+}
+
+// SigningKeyFingerprint returns the short fingerprint of the audit signing key
+// (SHA-256 of the public PEM, hex, first 16 chars) for report attestations.
+func (s *PgAuditStore) SigningKeyFingerprint() (string, error) {
+	if s.chain == nil {
+		return "", fmt.Errorf("audit: no chain computer configured")
+	}
+	return s.chain.SigningKeyFingerprint()
+}
+
+// ChainRowCount returns how many signed (chain_seq IS NOT NULL) rows the
+// customer has — i.e. the size of the verifiable chain. Used to report
+// rows_verified in an attestation when the chain is intact.
+func (s *PgAuditStore) ChainRowCount(customerID string) (int, error) {
+	var n int
+	err := s.db.QueryRow(
+		`SELECT COUNT(*) FROM audit_events WHERE customer_id = $1 AND chain_seq IS NOT NULL`,
+		customerID,
+	).Scan(&n)
+	return n, err
+}
+
 func (s *PgAuditStore) LogEvent(entry AuditEntry) error {
 	if entry.ID == "" {
 		entry.ID = uuid.New().String()

@@ -31,6 +31,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -292,6 +293,23 @@ func advisoryLockKey(customerID string) int64 {
 	h := fnv.New64a()
 	h.Write([]byte(customerID))
 	return int64(h.Sum64())
+}
+
+// SigningKeyFingerprint returns a short, stable identifier for the audit
+// signing key: the SHA-256 of the signer's PublicPEM (SPKI), hex-encoded,
+// first 16 chars. Surfaced in compliance-report attestations so an auditor can
+// confirm which published key (/.well-known/kernel-audit-signing-key.pem) the
+// chain was signed under, and detect a key rotation between report runs.
+func (c *ChainComputer) SigningKeyFingerprint() (string, error) {
+	if c.signer == nil {
+		return "", fmt.Errorf("audit chain: no signer configured; cannot fingerprint signing key")
+	}
+	pemBytes, err := c.signer.PublicPEM()
+	if err != nil {
+		return "", fmt.Errorf("audit chain: public PEM: %w", err)
+	}
+	sum := sha256.Sum256(pemBytes)
+	return hex.EncodeToString(sum[:])[:16], nil
 }
 
 // VerifyChain re-computes the chain for a customer and returns the index of

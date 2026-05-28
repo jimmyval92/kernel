@@ -3,6 +3,7 @@ package compliance
 import (
 	"bytes"
 	"encoding/csv"
+	"fmt"
 	"strconv"
 )
 
@@ -33,14 +34,22 @@ var csvColumns = []string{
 }
 
 // ToCSV serializes a report's events as RFC 4180 CSV: a header row followed by
-// one row per event, in the report's (chronological) order. The CSV carries
-// the event table only; report-level metadata (scope, id/agent/date,
-// generated_at, customer) travels in the JSON format and the HTTP response
-// headers. Columns follow csvColumns exactly.
+// one row per event, in the report's (chronological) order.
+//
+// When the report carries an Attestation, a leading metadata/attestation block
+// is emitted as `#`-prefixed comment lines ABOVE the table — so the CSV is
+// self-describing and carries the tamper-evidence proof inline. Readers that
+// want only the table set csv.Reader.Comment = '#' to skip them. When there is
+// no attestation (e.g. a renderer used directly), no comment block is written
+// and the output is just the table.
 func ToCSV(rep Report) ([]byte, error) {
 	var buf bytes.Buffer
-	w := csv.NewWriter(&buf)
 
+	if rep.Attestation != nil {
+		writeCSVCommentBlock(&buf, rep)
+	}
+
+	w := csv.NewWriter(&buf)
 	if err := w.Write(csvColumns); err != nil {
 		return nil, err
 	}
@@ -76,4 +85,33 @@ func ToCSV(rep Report) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// writeCSVCommentBlock emits the leading `#`-prefixed metadata + attestation
+// lines for a report. Kept above the csv.Writer so the table itself stays
+// clean RFC-4180. Order is stable for downstream parsers that key on it.
+func writeCSVCommentBlock(buf *bytes.Buffer, rep Report) {
+	line := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(buf, "# %s: %s\n", k, v)
+		}
+	}
+	buf.WriteString("# Kernel Compliance Report\n")
+	line("scope", rep.Scope)
+	line("id", rep.ID)
+	line("agent_id", rep.AgentID)
+	line("date", rep.Date)
+	line("customer_id", rep.CustomerID)
+	line("format", rep.Format)
+	line("generated_at", rep.GeneratedAt)
+	line("event_count", strconv.Itoa(rep.EventCount))
+
+	a := rep.Attestation
+	line("attestation.chain_intact", strconv.FormatBool(a.ChainIntact))
+	if !a.ChainIntact {
+		line("attestation.first_bad_seq", strconv.FormatInt(a.FirstBadSeq, 10))
+	}
+	line("attestation.rows_verified", strconv.Itoa(a.RowsVerified))
+	line("attestation.signing_key_fingerprint", a.SigningKeyFingerprint)
+	line("attestation.verified_at", a.VerifiedAt)
 }

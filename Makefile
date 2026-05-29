@@ -7,7 +7,7 @@
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
         demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5 \
-        demo-control-group
+        demo-control-group demo-encrypted-agent
 
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
 TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
@@ -62,6 +62,13 @@ DEMO_SANDBOX_AGENT_NAME?=Sandbox Bot
 #   make demo-control-group DEMO_CONTROL_MAX=3
 DEMO_CONTROL_ID?=$(DEMO_CUSTOMER)-refund-ratelimit
 DEMO_CONTROL_MAX?=3
+
+# Encryption demo (#37) — a 2nd prod agent whose policy has encryption_enabled.
+# Data-driven: policy + public key live in the persona dir.
+DEMO_ENCRYPTED_AGENT?=$(DEMO_CUSTOMER)-encrypted-bot
+DEMO_ENCRYPTED_AGENT_NAME?=Refund Bot (encrypted)
+DEMO_ENCRYPTED_POLICY_FILE?=$(PERSONA_DIR)/policy-encrypted.json
+DEMO_ENCRYPTION_PUBKEY?=$(PERSONA_DIR)/demo-encryption-pub.pem
 
 help:
 	@echo "OnKernel — Makefile targets"
@@ -297,6 +304,10 @@ demo-help:
 	@echo "  Step 9. Control group (GOV-C-01 — Layer 2: Economics):"
 	@echo "          make demo-control-group   Attach a LOW rate limit to $(DEMO_AGENT), then fire"
 	@echo "                                    refunds until the cap trips → 403 blocked + GOV-C-01."
+	@echo "  Step 10. Encryption-visible (#37):"
+	@echo "          make demo-encrypted-agent Register a 2nd agent w/ encryption_enabled, fire an"
+	@echo "                                    ALLOW action → response comes back encrypted + audit row"
+	@echo "                                    shows 'Response encrypted'. (Needs the 'mock' target.)"
 	@echo ""
 
 # Step 0 — clean slate. Stops everything, drops + recreates the DB, regenerates
@@ -505,3 +516,24 @@ demo-control-group: _demo_check_key
 	    --control-id $(DEMO_CONTROL_ID) \
 	    --max-requests $(DEMO_CONTROL_MAX) \
 	    --guardrail-id kernel_default_$(DEMO_CUSTOMER)
+
+# Encryption-visible beat (expected-tests.md #37). The persona policy has
+# encryption_enabled=false, so the "Response encrypted" Context state never
+# shows. This registers a SECOND prod agent under the same customer whose
+# policy turns encryption ON, registers the customer's demo RSA public key,
+# fires one ALLOW action through the webhook, and confirms the response came
+# back envelope-encrypted + the audit row recorded the encrypted state.
+#
+# Prereqs (same running demo stack as the rest of the flow): the customer
+# must exist + be active and have the 'mock' webhook target registered — both
+# true after `make demo-register-agent` (or the seed-*-customer targets).
+# Encryption only fires on the webhook-success path, hence the 'mock' target.
+# Self-contained otherwise: it registers its own agent + key (no stashed key).
+demo-encrypted-agent:
+	@echo "▶ Encryption SHOW beat — registering $(DEMO_ENCRYPTED_AGENT) (encryption_enabled policy)…"
+	@python3 examples/python/demo_encryption.py \
+	  --customer-id $(DEMO_CUSTOMER) \
+	  --agent-id $(DEMO_ENCRYPTED_AGENT) \
+	  --agent-name "$(DEMO_ENCRYPTED_AGENT_NAME)" \
+	  --policy-file $(DEMO_ENCRYPTED_POLICY_FILE) \
+	  --pubkey-file $(DEMO_ENCRYPTION_PUBKEY)

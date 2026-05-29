@@ -1,0 +1,14 @@
+{
+  "name": "Refund Bot — Encrypted Responses",
+  "_comment": "Same allow/escalate rules as policy.json but encryption_enabled=true. Backs the `make demo-encrypted-agent` SHOW beat for expected-tests.md #37: with a customer public key registered, the proxy envelope-encrypts the webhook result before it ever lands in the audit row, and the Log Inspector Context panel shows 'Response encrypted'. Encryption fires only on the webhook-success path, so the demo agent must call a registered target (the seeded 'mock' target).",
+  "rules": [
+    {"action": "wire_transfer", "condition": "input.params.amount <= 5000", "verdict": "ALLOW"},
+    {"action": "wire_transfer", "condition": "input.params.amount > 5000", "verdict": "REQUIRE_HUMAN"},
+    {"action": "send_email", "condition": "true", "verdict": "ALLOW"}
+  ],
+  "encryption_enabled": true,
+  "regulatory_refs": [
+    "eu-ai-act:art-15",
+    "gdpr:art-32"
+  ]
+}

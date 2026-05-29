@@ -218,9 +218,17 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 	// my sandbox with examples" button in the dashboard for customers who
 	// prefer that). It is intentionally NOT called from any auto-path.
 
+	// Self-serve registration lands active=false (see step 1). Report that
+	// truthfully — the prior hardcoded "active" contradicted the activation
+	// gate the customer is about to hit on their first prod action.
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
-	json.NewEncoder(w).Encode(map[string]string{"customer_id": customerID, "status": "active"})
+	json.NewEncoder(w).Encode(map[string]any{
+		"customer_id": customerID,
+		"active":      false,
+		"status":      "inactive",
+		"message":     "Registered. Production is locked until an admin activates this account; Sandbox is available now.",
+	})
 }
 
 // HandleLogin authenticates a dashboard user and returns a JWT

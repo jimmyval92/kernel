@@ -1,0 +1,10 @@
+{
+  "id": "fintech-refund-bot",
+  "display_name": "Acme - Refund Bot",
+  "vertical": "fintech",
+  "tagline": "Mid-market fintech automating refund triage",
+  "default_customer_slug": "acme",
+  "default_agent_id": "acme-refund-bot",
+  "default_agent_name": "Refund Bot",
+  "regulatory_anchors": ["eu-ai-act:art-14", "fca:consumer-duty:6.2"]
+}

@@ -38,10 +38,20 @@ CUSTOMER?=
 # Override on the command line if running the flow under a different name:
 #   make demo-activate          DEMO_CUSTOMER=widgetco
 #   make demo-register-agent    DEMO_CUSTOMER=widgetco DEMO_AGENT=refund-bot-prod
+# PERSONA selects the vertical demo. Each persona dir is self-contained —
+# policy.json + scenarios.json + persona.json + narrative.md — so a new vertical
+# demo is data-only (drop a dir, set PERSONA=<dir>). The scenarios file is
+# exported into every recipe shell so demo_runner.py loads the right catalog;
+# the runner also falls back to this persona if the env var is somehow unset.
+#   make demo-tests PERSONA=fintech-refund-bot   # (the default)
+PERSONA?=fintech-refund-bot
+PERSONA_DIR?=examples/personas/$(PERSONA)
+KERNEL_SCENARIOS_FILE?=$(PERSONA_DIR)/scenarios.json
+export KERNEL_SCENARIOS_FILE
 DEMO_CUSTOMER?=acme
 DEMO_AGENT?=acme-refund-bot
 DEMO_AGENT_NAME?=Refund Bot
-DEMO_POLICY_FILE?=examples/policies/starter-refund-bot.json
+DEMO_POLICY_FILE?=$(PERSONA_DIR)/policy.json
 DEMO_API_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-api-key.txt
 DEMO_SANDBOX_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-sandbox-key.txt
 DEMO_SANDBOX_AGENT?=$(DEMO_CUSTOMER)-sandbox-newbot

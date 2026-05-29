@@ -29,6 +29,10 @@ data/
 *.out
 coverage.*
 
+# ─── Python bytecode (examples/ demo scripts) ───────────────────────────
+__pycache__/
+*.pyc
+
 # ─── OS / editor cruft ───────────────────────────────────────────────────
 .DS_Store
 *.swp

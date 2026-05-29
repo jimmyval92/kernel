@@ -1,0 +1,14 @@
+{
+  "name": "Refund Bot starter policy",
+  "_comment": "NO catch-all `*=DENY` rule. The engine treats DENY > ALLOW, so any catch-all DENY would override every specific ALLOW above. Unknown actions fall through to the engine's built-in default_deny (which returns the same 403/denied response shape). See internal/policy/engine.go::Evaluate - the precedence is REQUIRE_HUMAN > DENY > ALLOW > default_deny. Mirror sandbox_seed.go's policies, which deliberately omit the catch-all.",
+  "rules": [
+    {"action": "wire_transfer", "condition": "input.params.amount <= 5000", "verdict": "ALLOW"},
+    {"action": "wire_transfer", "condition": "input.params.amount > 5000", "verdict": "REQUIRE_HUMAN"},
+    {"action": "send_email", "condition": "true", "verdict": "ALLOW"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "eu-ai-act:art-14",
+    "fca:consumer-duty:6.2"
+  ]
+}

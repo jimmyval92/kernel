@@ -6,7 +6,8 @@
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
-        demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5
+        demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5 \
+        demo-control-group
 
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
 TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
@@ -56,6 +57,11 @@ DEMO_API_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-api-key.txt
 DEMO_SANDBOX_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-sandbox-key.txt
 DEMO_SANDBOX_AGENT?=$(DEMO_CUSTOMER)-sandbox-newbot
 DEMO_SANDBOX_AGENT_NAME?=Sandbox Bot
+# Control-group demo (GOV-C-01). A LOW rate limit attached to the prod refund
+# bot; the (cap+1)th agent-action trips it. Override the cap on the CLI:
+#   make demo-control-group DEMO_CONTROL_MAX=3
+DEMO_CONTROL_ID?=$(DEMO_CUSTOMER)-refund-ratelimit
+DEMO_CONTROL_MAX?=3
 
 help:
 	@echo "OnKernel — Makefile targets"
@@ -288,6 +294,9 @@ demo-help:
 	@echo "          make demo-hijack-3        Guardrail — Secrets (AWS AKIA…)"
 	@echo "          make demo-hijack-4        Policy   — catch-all DENY (process_document)"
 	@echo "          make demo-hijack-5        Policy   — catch-all DENY (execute_query)"
+	@echo "  Step 9. Control group (GOV-C-01 — Layer 2: Economics):"
+	@echo "          make demo-control-group   Attach a LOW rate limit to $(DEMO_AGENT), then fire"
+	@echo "                                    refunds until the cap trips → 403 blocked + GOV-C-01."
 	@echo ""
 
 # Step 0 — clean slate. Stops everything, drops + recreates the DB, regenerates
@@ -474,3 +483,25 @@ demo-hijack: _demo_check_key
 	  python3 examples/python/demo_runner.py \
 	    guard-stripe guard-injection guard-aws \
 	    policy-deny-process policy-deny-query
+
+# Step 9 — GOV-C-01 control group (Layer 2: Economics). Turns the demo's old
+# "narrate" beat (expected-tests.md #31) into a SHOW beat: attach a LOW
+# rate-limit control group to the prod refund bot via the real control-group
+# API (POST /api/controls — no code hack), then fire refund actions until the
+# (cap+1)th comes back 403 status=blocked with the GOV-C-01 ControlGroupBlock
+# rationale (visible in the Log Inspector). One call, end-to-end.
+#
+# We clear the agent's usage ledger first (same psql pattern as `cleanup`) so
+# the cap trips at a known point regardless of earlier demo-test-*/hijack calls
+# — deterministic on every re-run, not just the first post-reset run.
+demo-control-group: _demo_check_key
+	@echo "▶ Clearing $(DEMO_AGENT) usage ledger for a deterministic cap trip…"
+	@psql "$(DATABASE_URL)" -c "DELETE FROM agent_ledger WHERE agent_id = '$(DEMO_AGENT)';" >/dev/null 2>&1 || \
+	  echo "  (skipped ledger clear — psql unavailable; first post-reset run is clean anyway)"
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_control_group.py \
+	    --customer-id $(DEMO_CUSTOMER) \
+	    --agent-id $(DEMO_AGENT) \
+	    --control-id $(DEMO_CONTROL_ID) \
+	    --max-requests $(DEMO_CONTROL_MAX) \
+	    --guardrail-id kernel_default_$(DEMO_CUSTOMER)

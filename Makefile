@@ -6,7 +6,8 @@
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
-        demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5
+        demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5 \
+        demo-isolation
 
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
 TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
@@ -56,6 +57,11 @@ DEMO_API_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-api-key.txt
 DEMO_SANDBOX_KEY_FILE?=tmp/demo-$(DEMO_CUSTOMER)-sandbox-key.txt
 DEMO_SANDBOX_AGENT?=$(DEMO_CUSTOMER)-sandbox-newbot
 DEMO_SANDBOX_AGENT_NAME?=Sandbox Bot
+# Multi-tenant isolation demo (#38-40) — a second "rival" tenant that the demo
+# registers, then proves CANNOT touch acme's agents / approvals / governance.
+DEMO_RIVAL_CUSTOMER?=rival-co
+DEMO_RIVAL_EMAIL?=admin@rival-co.com
+DEMO_RIVAL_PASSWORD?=rivalpass12
 
 help:
 	@echo "OnKernel — Makefile targets"
@@ -288,6 +294,9 @@ demo-help:
 	@echo "          make demo-hijack-3        Guardrail — Secrets (AWS AKIA…)"
 	@echo "          make demo-hijack-4        Policy   — catch-all DENY (process_document)"
 	@echo "          make demo-hijack-5        Policy   — catch-all DENY (execute_query)"
+	@echo "  Step 9. Multi-tenant isolation (#38-40):"
+	@echo "          make demo-isolation       Register rival-co; prove it can't touch acme's agents,"
+	@echo "                                    approvals, or governance (expect-vs-got, all denied)."
 	@echo ""
 
 # Step 0 — clean slate. Stops everything, drops + recreates the DB, regenerates
@@ -474,3 +483,24 @@ demo-hijack: _demo_check_key
 	  python3 examples/python/demo_runner.py \
 	    guard-stripe guard-injection guard-aws \
 	    policy-deny-process policy-deny-query
+
+# Multi-tenant isolation (expected-tests.md §I, #38-40) — the load-bearing
+# fintech claim. Registers a second tenant (rival-co) and proves it CANNOT
+# touch acme's resources across three vectors, each printed expect-vs-got:
+#   #38 register an agent spoofing X-Customer-ID: acme → header ignored (fix #19)
+#   #39 approve one of acme's pending approvals          → 404            (fix #18)
+#   #40 overwrite governance on acme's agent             → 404            (fix #20)
+#
+# Prereqs (same running stack as the rest of the flow): acme ACTIVE + the
+# refund bot registered (make demo-activate + demo-register-agent) — #39 fires
+# one real $7,500 wire as acme's agent to mint a pending approval to attack.
+# The rival tenant is registered by the script via /api/customers/register.
+demo-isolation: _demo_check_key
+	@echo "▶ Multi-tenant isolation — rival-co fails against acme's resources (#38-40)…"
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_cross_tenant.py \
+	    --acme-id $(DEMO_CUSTOMER) \
+	    --acme-agent $(DEMO_AGENT) \
+	    --rival-id $(DEMO_RIVAL_CUSTOMER) \
+	    --rival-email $(DEMO_RIVAL_EMAIL) \
+	    --rival-password $(DEMO_RIVAL_PASSWORD)

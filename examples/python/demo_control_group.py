@@ -225,6 +225,21 @@ def main() -> None:
     print()
     print("✓ GOV-C-01 control group tripped — 403 blocked + structured rationale persisted.")
     print("  Show it in the dashboard: Log Inspector → newest 'control_blocked' row → GOV-C-01 badge.")
+
+    # ── STEP 6 — TEARDOWN ────────────────────────────────────────────────────
+    # This beat attached a low rate-limit to the SHARED prod agent. Leaving it
+    # on would poison every later acme beat (the cap is per-window, ~1h), so we
+    # detach it: restore the guardrail, clear control_id, reset the circuit.
+    # Makes the beat idempotent + order-independent for the camera flow.
+    print("\n━━━ STEP 6 — teardown (detach control group, reset circuit) ━━━━━━━━━")
+    st, _ = _request(
+        "PUT", f"{base}/api/agents/{args.agent_id}/governance", jwt_headers,
+        {"guardrail_id": guardrail_id, "control_id": ""},
+    )
+    print(f"  {'✓' if st == 200 else '⚠'} detached control_id (guardrail {guardrail_id} kept) [HTTP {st}]")
+    st_cb, _ = _request("POST", f"{base}/api/circuit/reset", jwt_headers, {})
+    print(f"  {'✓' if st_cb == 200 else '⚠'} circuit reset [HTTP {st_cb}]")
+    print("  ✓ acme-refund-bot restored — safe to run other acme beats.")
     sys.exit(0)
 
 

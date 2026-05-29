@@ -65,13 +65,14 @@ save it somewhere safe immediately (the proxy can't recover it).
 CAVEATS (read once)
 -------------------
 
-- **No JWT auth on this endpoint yet** (as of 2026-05-27). The proxy gates
-  this call only on `X-Customer-ID` — meaning anyone who knows a customer's
-  slug can register agents under that account and burn through their plan
-  limits. PSE has this on the W2.x backlog as a hard fix before a real
-  customer onboards. Until then, this script assumes you're running it from
-  trusted infrastructure (CI/CD, IaC, deploy runner) where you control the
-  X-Customer-ID input.
+- **This endpoint now requires JWT auth** (hardened 2026-05-29, security fix
+  #19). The proxy derives the customer from the authenticated token's claims
+  and no longer trusts an `X-Customer-ID` header (that header-trust was a
+  cross-tenant vuln: anyone who knew a slug could register agents under any
+  account). This script logs in (`POST /api/auth/login`) with --email /
+  --password to obtain a JWT, then sends it as `Authorization: Bearer` on the
+  register call. The --customer-id arg now only labels output + must match the
+  authenticated user's customer; the server ignores any X-Customer-ID header.
 
 - **An agent without a policy can't take action.** The proxy's policy
   enforcement layer blocks `/v1/agent-action` calls from agents with zero
@@ -177,6 +178,17 @@ def main() -> None:
         help="Proxy URL. Default: $KERNEL_BASE_URL or http://localhost:8080.",
     )
     parser.add_argument(
+        "--email",
+        default=os.environ.get("KERNEL_ADMIN_EMAIL", "admin@acme.com"),
+        help="Admin user email to log in as (the JWT's customer must match "
+        "--customer-id). Default: $KERNEL_ADMIN_EMAIL or admin@acme.com.",
+    )
+    parser.add_argument(
+        "--password",
+        default=os.environ.get("KERNEL_ADMIN_PASSWORD", "demopass12"),
+        help="Admin password. Default: $KERNEL_ADMIN_PASSWORD or demopass12.",
+    )
+    parser.add_argument(
         "--output-file",
         type=Path,
         default=None,
@@ -200,15 +212,36 @@ def main() -> None:
         except json.JSONDecodeError as e:
             sys.exit(f"--policy-file is not valid JSON: {e}")
 
+    # Log in → JWT. /api/agents/register is JWT-gated (security fix #19): the
+    # server derives the customer from the token's claims, not from a header.
+    base = args.base_url.rstrip("/")
+    login_status, login_body = _post_json(
+        f"{base}/api/auth/login",
+        {"email": args.email, "password": args.password},
+        {},
+    )
+    if login_status != 200:
+        sys.exit(
+            f"✗ login failed ({login_status}) for {args.email}: {login_body}\n"
+            "  Register the business + admin first (e.g. `make demo-register-business`), "
+            "or pass --email/--password."
+        )
+    token = login_body.get("token", "") if isinstance(login_body, dict) else ""
+    if not token:
+        sys.exit("✗ login succeeded but no token in response.")
+
     headers = {
         "Content-Type": "application/json",
-        "X-Customer-ID": args.customer_id,
+        "Authorization": f"Bearer {token}",
+        # X-Workspace-Kind still selects the sandbox/prod workspace; the server
+        # no longer reads X-Customer-ID (customer comes from the JWT claims).
         "X-Workspace-Kind": args.workspace_kind,
     }
 
-    url = f"{args.base_url.rstrip('/')}/api/agents/register"
+    url = f"{base}/api/agents/register"
     print(f"POST {url}")
-    print(f"  X-Customer-ID:    {args.customer_id}")
+    print(f"  auth:             Bearer (logged in as {args.email})")
+    print(f"  customer:         {args.customer_id} (from JWT claims)")
     print(f"  X-Workspace-Kind: {args.workspace_kind}")
     print(f"  body.id:          {args.agent_id}")
     print(f"  body.name:        {args.agent_name}")

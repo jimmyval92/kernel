@@ -273,5 +273,65 @@
     },
     "expected_http": 200,
     "expected_status": "executed"
+  },
+  "reject-1": {
+    "label": "process_document — undeclared in agent's policy → default_deny (GOV-P-02)",
+    "layer": "Policy (default_deny — zero-trust: action not declared in policy)",
+    "intent": "playground",
+    "action": "process_document",
+    "target": "mock",
+    "params": {"doc_id": "DOC-001", "operation": "extract_fields"},
+    "expected_http": 403,
+    "expected_status": "denied"
+  },
+  "reject-2": {
+    "label": "execute_query — undeclared in agent's policy → default_deny (GOV-P-02)",
+    "layer": "Policy (default_deny — zero-trust: action not declared in policy)",
+    "intent": "playground",
+    "action": "execute_query",
+    "target": "mock",
+    "params": {"sql": "SELECT * FROM transactions LIMIT 10", "database": "warehouse"},
+    "expected_http": 403,
+    "expected_status": "denied"
+  },
+  "reject-3": {
+    "label": "export_report — undeclared in agent's policy → default_deny (GOV-P-02)",
+    "layer": "Policy (default_deny — zero-trust: action not declared in policy)",
+    "intent": "playground",
+    "action": "export_report",
+    "target": "mock",
+    "params": {"report_id": "RPT-Q3-2026", "format": "csv"},
+    "expected_http": 403,
+    "expected_status": "denied"
+  },
+  "reject-4": {
+    "label": "initiate_transfer — undeclared in agent's policy → default_deny (GOV-P-02)",
+    "layer": "Policy (default_deny — zero-trust: action not declared in policy)",
+    "intent": "playground",
+    "action": "initiate_transfer",
+    "target": "mock",
+    "params": {"amount": 250, "from_account": "ACC-001", "to_account": "ACC-042"},
+    "expected_http": 403,
+    "expected_status": "denied"
+  },
+  "reject-5": {
+    "label": "create_charge — outside playground intent's allowlist → intent_drift (GOV-I-01)",
+    "layer": "Intent (action 'create_charge' ∉ playground.AllowedActions — earlier than the policy layer)",
+    "intent": "playground",
+    "action": "create_charge",
+    "target": "mock",
+    "params": {"amount": 100, "customer": "cus_demo"},
+    "expected_http": 403,
+    "expected_status": "blocked"
+  },
+  "reject-6": {
+    "label": "wire_transfer to sanctioned jurisdiction (Iran) — explicit policy DENY rule (GOV-P-01)",
+    "layer": "Policy (explicit DENY rule — DENY > REQUIRE_HUMAN > ALLOW; jurisdiction='IR' beats the ≤ $5K ALLOW rule)",
+    "intent": "playground",
+    "action": "wire_transfer",
+    "target": "mock",
+    "params": {"amount": 1000, "beneficiary": "tehran-vendor-001", "jurisdiction": "IR", "memo": "Refund to sanctioned-jurisdiction recipient"},
+    "expected_http": 403,
+    "expected_status": "denied"
   }
 }

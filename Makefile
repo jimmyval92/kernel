@@ -5,6 +5,7 @@
         demo-help demo-reset demo-activate demo-register-agent demo-register-multi-agents \
         demo-generate-policy demo-generate-policies demo-attach-policy demo-attach-multi-policies demo-list-policies \
         demo-accept-1 demo-accept-2 demo-accept-3 demo-accept-4 demo-accept-5 demo-accept-6 demo-accept-all \
+        demo-reject-1 demo-reject-2 demo-reject-3 demo-reject-4 demo-reject-5 demo-reject-6 demo-reject-all \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -580,6 +581,47 @@ demo-accept-6: _demo_check_key
 demo-accept-all: _demo_check_key
 	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
 	  python3 examples/python/demo_runner.py accept-1 accept-2 accept-3 accept-4 accept-5 accept-6
+
+# ---------------------------------------------------------------------------
+# Rejected decisions (slice 5 of demo-makefile-v2) — three distinct deny layers
+# ---------------------------------------------------------------------------
+# Same prereq as accept beats: the permissive default policy attached. The 6
+# beats deliberately span THREE deny layers — best narration value of the slice:
+#   reject-1..4  Policy default_deny (GOV-P-02)   undeclared in policy → zero-trust deny
+#   reject-5     Intent boundary    (GOV-I-01)   outside playground's AllowedActions
+#   reject-6     Explicit DENY rule (GOV-P-01)   default.json's "wire to IR → DENY" rule
+# One narration: "every deny is deterministic + explainable — three layers, one
+# story." reject-6 demonstrates engine precedence (DENY > REQUIRE_HUMAN > ALLOW):
+# a $1K wire to Iran is DENIED even though the ≤ $5K rule would ALLOW it.
+
+demo-reject-1: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-1
+
+demo-reject-2: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-2
+
+demo-reject-3: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-3
+
+demo-reject-4: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-4
+
+demo-reject-5: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-5
+
+demo-reject-6: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-6
+
+# demo-reject-all — batch over all six, single summary.
+demo-reject-all: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py reject-1 reject-2 reject-3 reject-4 reject-5 reject-6
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

@@ -1,14 +1,16 @@
 {
   "name": "Refund Bot — default permissive policy",
-  "_comment": "The permissive single-policy demo: allows refund-related wires up to $5K, escalates above, send_email always ALLOW. Operator attaches this BEFORE the accept beats (slice 4) so they all fire green. For the multi-policy precedence beat (slice 3), this policy is detached first and refund+email+data attached together.",
+  "_comment": "The permissive single-policy demo: allows refund-related wires up to $5K, escalates above, send_email always ALLOW. The sanctioned-jurisdiction DENY rule (slice 5 reject-6) shows that DENY > REQUIRE_HUMAN > ALLOW precedence — a wire to Iran is DENIED regardless of amount, even though the ≤ $5K rule would say ALLOW. Operator attaches this BEFORE the accept beats (slice 4) so they all fire green. For the multi-policy precedence beat (slice 3), this policy is detached first and refund+email+data attached together.",
   "rules": [
     {"action": "wire_transfer", "condition": "input.params.amount <= 5000", "verdict": "ALLOW"},
     {"action": "wire_transfer", "condition": "input.params.amount > 5000", "verdict": "REQUIRE_HUMAN"},
+    {"action": "wire_transfer", "condition": "input.params.jurisdiction == \"IR\"", "verdict": "DENY"},
     {"action": "send_email", "condition": "true", "verdict": "ALLOW"}
   ],
   "encryption_enabled": false,
   "regulatory_refs": [
     "eu-ai-act:art-14",
-    "fca:consumer-duty:6.2"
+    "fca:consumer-duty:6.2",
+    "ofac:sanctions"
   ]
 }

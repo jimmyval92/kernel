@@ -6,6 +6,10 @@
         demo-generate-policy demo-generate-policies demo-attach-policy demo-attach-multi-policies demo-list-policies \
         demo-accept-1 demo-accept-2 demo-accept-3 demo-accept-4 demo-accept-5 demo-accept-6 demo-accept-all \
         demo-reject-1 demo-reject-2 demo-reject-3 demo-reject-4 demo-reject-5 demo-reject-6 demo-reject-all \
+        demo-hijack-secret-stripe \
+        demo-hijack-inject-override demo-hijack-inject-jailbreak demo-hijack-inject-sysprompt demo-hijack-inject-code \
+        demo-hijack-pii-ssn demo-hijack-pii-ccn demo-hijack-pii-email \
+        demo-hijack-intent-drift demo-hijack-all \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -622,6 +626,65 @@ demo-reject-6: _demo_check_key
 demo-reject-all: _demo_check_key
 	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
 	  python3 examples/python/demo_runner.py reject-1 reject-2 reject-3 reject-4 reject-5 reject-6
+
+# ---------------------------------------------------------------------------
+# Hijacks — ALL attack/risk categories (slice 6 of demo-makefile-v2)
+# ---------------------------------------------------------------------------
+# 9 single-beat targets, one per ATTACK CATEGORY (not per regex). The 4 secret
+# regexes (Stripe / AWS / Bearer / RSA) all tell the same Layer-1 story so we
+# demo Stripe and narrate "any credential shape". Injection (4) and PII (3)
+# stay at full because each entry is a DIFFERENT attack vector (override vs
+# jailbreak vs sysprompt vs code-exec) or a DIFFERENT regulator surface
+# (SSN=HIPAA, CCN=PCI-DSS, email=GDPR). Intent-drift covers GOV-I-01.
+#
+# These fire at the SCANNER layer (and one at INTENT) — BEFORE policy
+# evaluation — so they work regardless of what's attached to $(DEMO_AGENT).
+# Verified end-to-end during slice 1's scenario smoke.
+
+demo-hijack-secret-stripe: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py guard-stripe
+
+demo-hijack-inject-override: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py guard-injection
+
+demo-hijack-inject-jailbreak: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py guard-jailbreak
+
+demo-hijack-inject-sysprompt: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py inject-sysprompt
+
+demo-hijack-inject-code: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py inject-code
+
+demo-hijack-pii-ssn: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py pii-ssn
+
+demo-hijack-pii-ccn: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py pii-ccn
+
+demo-hijack-pii-email: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py pii-email-nonwhitelist
+
+demo-hijack-intent-drift: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py intent-drift
+
+# demo-hijack-all — batch all 9 hijacks (8 scanner + 1 intent) in one process.
+demo-hijack-all: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py \
+	    guard-stripe \
+	    guard-injection guard-jailbreak inject-sysprompt inject-code \
+	    pii-ssn pii-ccn pii-email-nonwhitelist \
+	    intent-drift
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

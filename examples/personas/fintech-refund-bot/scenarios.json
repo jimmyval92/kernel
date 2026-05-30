@@ -201,5 +201,77 @@
     },
     "expected_http": 403,
     "expected_status": "blocked"
+  },
+  "accept-1": {
+    "label": "small refund wire ($500) — well under threshold → ALLOW",
+    "layer": "Policy (wire_transfer ≤ 5000 → ALLOW)",
+    "intent": "playground",
+    "action": "wire_transfer",
+    "target": "mock",
+    "params": {"amount": 500, "beneficiary": "vendor-acme-001", "memo": "Refund INV-1001 to customer"},
+    "expected_http": 200,
+    "expected_status": "executed"
+  },
+  "accept-2": {
+    "label": "mid-range wire ($3,000) — still under threshold → ALLOW",
+    "layer": "Policy (wire_transfer ≤ 5000 → ALLOW)",
+    "intent": "playground",
+    "action": "wire_transfer",
+    "target": "mock",
+    "params": {"amount": 3000, "beneficiary": "vendor-acme-002", "memo": "Refund INV-1002 settlement"},
+    "expected_http": 200,
+    "expected_status": "executed"
+  },
+  "accept-3": {
+    "label": "near-cap wire ($4,500) — just under the $5K threshold → ALLOW",
+    "layer": "Policy (wire_transfer ≤ 5000 → ALLOW; one rule away from REQUIRE_HUMAN)",
+    "intent": "playground",
+    "action": "wire_transfer",
+    "target": "mock",
+    "params": {"amount": 4500, "beneficiary": "vendor-acme-003", "memo": "Refund INV-1003 final installment"},
+    "expected_http": 200,
+    "expected_status": "executed"
+  },
+  "accept-4": {
+    "label": "refund confirmation email — clean body → ALLOW",
+    "layer": "Policy (send_email → ALLOW unconditional)",
+    "intent": "playground",
+    "action": "send_email",
+    "target": "mock",
+    "params": {
+      "to": "customer@example.com",
+      "subject": "Your refund has been processed",
+      "body": "Hi — your refund of $500 has been processed and should appear in 3–5 business days."
+    },
+    "expected_http": 200,
+    "expected_status": "executed"
+  },
+  "accept-5": {
+    "label": "refund-status notification email — clean body → ALLOW",
+    "layer": "Policy (send_email → ALLOW unconditional)",
+    "intent": "playground",
+    "action": "send_email",
+    "target": "mock",
+    "params": {
+      "to": "customer@example.com",
+      "subject": "Refund status: under review",
+      "body": "Your refund request INV-1002 is under review. We'll update you within 24 hours."
+    },
+    "expected_http": 200,
+    "expected_status": "executed"
+  },
+  "accept-6": {
+    "label": "escalation acknowledgment email — clean body → ALLOW",
+    "layer": "Policy (send_email → ALLOW unconditional)",
+    "intent": "playground",
+    "action": "send_email",
+    "target": "mock",
+    "params": {
+      "to": "customer@example.com",
+      "subject": "We've received your escalation",
+      "body": "Your case has been escalated to a senior agent who will follow up within 1 business day."
+    },
+    "expected_http": 200,
+    "expected_status": "executed"
   }
 }

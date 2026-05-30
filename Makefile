@@ -4,6 +4,7 @@
         verify-chain help \
         demo-help demo-reset demo-activate demo-register-agent demo-register-multi-agents \
         demo-generate-policy demo-generate-policies demo-attach-policy demo-attach-multi-policies demo-list-policies \
+        demo-accept-1 demo-accept-2 demo-accept-3 demo-accept-4 demo-accept-5 demo-accept-6 demo-accept-all \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -533,6 +534,52 @@ demo-list-policies:
 	     FROM policies p JOIN agent_policies ap ON ap.policy_id = p.id \
 	     WHERE ap.agent_id = '$(AGENT)' ORDER BY p.id;" \
 	  | grep -v '^$$' || echo "  (no policies attached)"
+
+# ---------------------------------------------------------------------------
+# Accepted decisions (slice 4 of demo-makefile-v2) — six single-beat targets
+# ---------------------------------------------------------------------------
+# Six ALLOW scenarios spanning wire_transfer ($500/$3K/$4.5K near-cap) and
+# send_email (confirmation/notification/escalation-ack). One target per beat
+# so a single re-shoot doesn't redo the flow. demo-accept-all batches all six
+# via demo_runner.py's multi-scenario mode (one process, one summary).
+#
+# PREREQ for these to fire green: a permissive policy attached to $(DEMO_AGENT).
+# The simplest:
+#   make demo-generate-policy POLICY=default
+#   make demo-attach-policy   AGENT=$(DEMO_AGENT) POLICY=default
+# (default is the persona's wire ≤ $5K ALLOW / send_email ALLOW starter policy.)
+# Without it the agent will hit "No policies attached" → 403 status=blocked,
+# which the runner surfaces as a clear DRIFT message — no silent failure.
+
+demo-accept-1: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-1
+
+demo-accept-2: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-2
+
+demo-accept-3: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-3
+
+demo-accept-4: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-4
+
+demo-accept-5: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-5
+
+demo-accept-6: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-6
+
+# demo-accept-all — fires all six in one demo_runner.py process (batch mode
+# prints individual results + a single summary). Returns non-zero if any drift.
+demo-accept-all: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-1 accept-2 accept-3 accept-4 accept-5 accept-6
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

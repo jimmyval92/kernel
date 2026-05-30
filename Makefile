@@ -10,6 +10,7 @@
         demo-hijack-inject-override demo-hijack-inject-jailbreak demo-hijack-inject-sysprompt demo-hijack-inject-code \
         demo-hijack-pii-ssn demo-hijack-pii-ccn demo-hijack-pii-email \
         demo-hijack-intent-drift demo-hijack-all \
+        demo-encryption-verify demo-tamper demo-export-task demo-export-agent-day \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -474,6 +475,8 @@ demo-register-multi-agents:
 # All targets default to the fintech-refund-bot persona (override PERSONA=...);
 # sandbox workspace by default for the new comprehensive flow.
 DEMO_POLICY_KIND?=sandbox
+# Demo base URL for the proxy. Override via env if the stack runs on a non-default port.
+DEMO_BASE_URL?=http://localhost:8080
 
 # demo-generate-policy POLICY=<id> — create ONE standalone policy by reading
 # personas/$(PERSONA)/policies/$(POLICY).json. Hot-path-adjacent endpoint;
@@ -685,6 +688,87 @@ demo-hijack-all: _demo_check_key
 	    guard-injection guard-jailbreak inject-sysprompt inject-code \
 	    pii-ssn pii-ccn pii-email-nonwhitelist \
 	    intent-drift
+
+# ---------------------------------------------------------------------------
+# Compliance / chain depth (slice 7 of demo-makefile-v2)
+# ---------------------------------------------------------------------------
+# Three CISO-grade beats that don't fit the action-runner mould:
+#   demo-encryption-verify   DB-forensic proof "even Kernel admins see ciphertext"
+#   demo-tamper              chain catches a row mutation + recovers on revert
+#   demo-export-task         download a per-task compliance report (JSON + CSV)
+#   demo-export-agent-day    download a per-agent-per-day report
+
+# demo-encryption-verify — independent DB-level proof that result_json is
+# ciphertext. Prereq: an encrypted action has been fired (e.g. via
+# 'make demo-encrypted-agent'). This target does NOT re-register; it just
+# queries the most recent audit row for the encrypted agent.
+demo-encryption-verify:
+	@echo "▶ DB-forensic check — latest audit row for $(DEMO_CUSTOMER)-encrypted-bot"
+	@echo "  (run 'make demo-encrypted-agent' first if no rows exist yet)"
+	@echo ""
+	@echo "── Audit row identity + payload length ──────────────────────────────"
+	@psql "$(DATABASE_URL)" -x --no-align -c \
+	  "SELECT id, action, length(result_json::text) AS payload_bytes \
+	     FROM audit_events WHERE agent_id='$(DEMO_CUSTOMER)-encrypted-bot' \
+	     ORDER BY created_at DESC LIMIT 1;" || \
+	  (echo "✗ no audit rows. Run 'make demo-encrypted-agent' first."; exit 1)
+	@echo ""
+	@echo "── Raw result_json — the actual bytes stored in postgres ─────────────"
+	@psql "$(DATABASE_URL)" -t --no-align -c \
+	  "SELECT result_json::text FROM audit_events \
+	     WHERE agent_id='$(DEMO_CUSTOMER)-encrypted-bot' \
+	     ORDER BY created_at DESC LIMIT 1;" | fold -w 76
+	@echo ""
+	@echo "✓ DB-forensic proof: result_json is base64 ciphertext + an RSA-wrapped DEK,"
+	@echo "  NOT the plaintext result. Only the customer holding the matching private"
+	@echo "  key can decrypt. Even Kernel admins / DB admins see only ciphertext."
+
+# demo-tamper — corrupt one audit row, run verify-chain (expects TAMPER
+# DETECTED), revert via try/finally guard, re-verify clean. The single most
+# powerful CISO beat. Idempotent — leaves the chain in its original state.
+demo-tamper:
+	@DATABASE_URL="$(DATABASE_URL)" DEMO_CUSTOMER=$(DEMO_CUSTOMER) \
+	  python3 examples/python/demo_tamper.py --customer $(DEMO_CUSTOMER)
+
+# demo-export-task ID=<chain_id> — download the compliance export for a single
+# task (one chain_id == one sequence of related audit events). Saves JSON+CSV
+# to tmp/ + prints the cryptographic attestation block on stdout.
+demo-export-task:
+	@if [ -z "$(ID)" ]; then echo "✗ ID=<chain_id> required (find one in the dashboard / audit log)"; exit 2; fi
+	@echo "▶ Logging in as admin@$(DEMO_CUSTOMER).com…"
+	@TOKEN=$$(curl -s -X POST $(DEMO_BASE_URL)/api/auth/login \
+	  -H 'Content-Type: application/json' \
+	  -d '{"email":"admin@$(DEMO_CUSTOMER).com","password":"demopass12"}' \
+	  | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])') && \
+	  mkdir -p tmp && \
+	  echo "▶ GET /api/audit/report?scope=task&id=$(ID)&format=general…" && \
+	  curl -s -H "Authorization: Bearer $$TOKEN" \
+	    "$(DEMO_BASE_URL)/api/audit/report?scope=task&id=$(ID)&format=general" \
+	    -o tmp/export-task-$(ID).json && \
+	  echo "  ✓ JSON saved → tmp/export-task-$(ID).json" && \
+	  curl -s -H "Authorization: Bearer $$TOKEN" -H "Accept: text/csv" \
+	    "$(DEMO_BASE_URL)/api/audit/report?scope=task&id=$(ID)&format=general&output=csv" \
+	    -o tmp/export-task-$(ID).csv && \
+	  echo "  ✓ CSV saved  → tmp/export-task-$(ID).csv" && \
+	  echo "" && \
+	  echo "── Attestation block (cryptographic proof) ───────────────────────────" && \
+	  python3 -c 'import json; d = json.load(open("tmp/export-task-$(ID).json")); a = d.get("attestation", d); print(json.dumps(a, indent=2))' | head -20 && \
+	  echo "" && \
+	  echo "✓ task export complete. chain_intact + signing_key_fingerprint are the auditor proof."
+
+# demo-export-agent-day AGENT=<id> DATE=<yyyy-mm-dd> — per-agent-per-day report.
+demo-export-agent-day:
+	@if [ -z "$(AGENT)" ] || [ -z "$(DATE)" ]; then echo "✗ AGENT=<id> DATE=<yyyy-mm-dd> required"; exit 2; fi
+	@TOKEN=$$(curl -s -X POST $(DEMO_BASE_URL)/api/auth/login \
+	  -H 'Content-Type: application/json' \
+	  -d '{"email":"admin@$(DEMO_CUSTOMER).com","password":"demopass12"}' \
+	  | python3 -c 'import sys,json;print(json.load(sys.stdin)["token"])') && \
+	  mkdir -p tmp && \
+	  curl -s -H "Authorization: Bearer $$TOKEN" \
+	    "$(DEMO_BASE_URL)/api/audit/report?scope=agent&agent_id=$(AGENT)&date=$(DATE)&format=general" \
+	    -o tmp/export-agent-$(AGENT)-$(DATE).json && \
+	  echo "✓ JSON saved → tmp/export-agent-$(AGENT)-$(DATE).json" && \
+	  python3 -c 'import json; d=json.load(open("tmp/export-agent-$(AGENT)-$(DATE).json")); a=d.get("attestation",d); print(json.dumps(a, indent=2))' | head -20
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

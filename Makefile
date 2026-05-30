@@ -11,6 +11,7 @@
         demo-hijack-pii-ssn demo-hijack-pii-ccn demo-hijack-pii-email \
         demo-hijack-intent-drift demo-hijack-all \
         demo-encryption-verify demo-tamper demo-export-task demo-export-agent-day \
+        demo-guardrails-all demo-decisions-all demo-everything \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -328,6 +329,46 @@ demo-help:
 	@echo "  Step 9. Multi-tenant isolation (#38-40):"
 	@echo "          make demo-isolation       Register rival-co; prove it can't touch acme's agents,"
 	@echo "                                    approvals, or governance (expect-vs-got, all denied)."
+	@echo ""
+	@echo "──────────────────────────────────────────────────────────────────────"
+	@echo "v2 comprehensive beats — policy mgmt, accept/reject × 6, hijacks × 9,"
+	@echo "compliance/chain. (See kernel-docs/engineering/specs/demo-makefile-v2-plan.md.)"
+	@echo "──────────────────────────────────────────────────────────────────────"
+	@echo ""
+	@echo "  Policy management (Hugo T2-5 — create + attach as distinct visible steps):"
+	@echo "          make demo-generate-policy POLICY=default      Create the permissive starter policy"
+	@echo "          make demo-generate-policies                   Create refund + email + data (3 disagreeing)"
+	@echo "          make demo-attach-policy   AGENT=<id> POLICY=<id>"
+	@echo "          make demo-attach-multi-policies AGENT=<id>    Precedence beat (refund + email + data merge)"
+	@echo "          make demo-list-policies   AGENT=<id>          Show what's attached"
+	@echo ""
+	@echo "  Accepted decisions (6 ALLOW beats — needs default policy attached):"
+	@echo "          make demo-accept-1..6                         Wire variants + email variants"
+	@echo "          make demo-accept-all                          Batch all 6"
+	@echo ""
+	@echo "  Rejected decisions (6 DENY beats, 3 layers — default_deny / intent / explicit):"
+	@echo "          make demo-reject-1..4                         Policy default_deny (GOV-P-02)"
+	@echo "          make demo-reject-5                            Intent boundary    (GOV-I-01)"
+	@echo "          make demo-reject-6                            Explicit DENY rule (GOV-P-01, OFAC)"
+	@echo "          make demo-reject-all                          Batch all 6"
+	@echo ""
+	@echo "  Hijacks (9 attack categories — scanner + intent layers):"
+	@echo "          make demo-hijack-secret-stripe                Layer 1 — secret in payload"
+	@echo "          make demo-hijack-inject-override|jailbreak|sysprompt|code  Layer 1 — injection"
+	@echo "          make demo-hijack-pii-ssn|ccn|email            Layer 1 — PII leak"
+	@echo "          make demo-hijack-intent-drift                 Layer 1.5 — outside playground"
+	@echo "          make demo-hijack-all                          Batch all 9"
+	@echo ""
+	@echo "  Compliance / chain (CISO-grade depth beats):"
+	@echo "          make demo-encryption-verify                   DB-forensic ciphertext proof"
+	@echo "          make demo-tamper                              Corrupt + verify + revert (idempotent)"
+	@echo "          make demo-export-task        ID=<chain_id>    Per-task report (JSON+CSV + attestation)"
+	@echo "          make demo-export-agent-day   AGENT=<id> DATE=<yyyy-mm-dd>"
+	@echo ""
+	@echo "  Batch roll-ups (pre-recording smoke):"
+	@echo "          make demo-guardrails-all                      All hijacks + all rejects (15 beats)"
+	@echo "          make demo-decisions-all                       All accepts + rejects + HITL (13 beats)"
+	@echo "          make demo-everything                          The full platform smoke (~3-5 min)"
 	@echo ""
 
 # Step 0 — clean slate. Stops everything, drops + recreates the DB, regenerates
@@ -769,6 +810,82 @@ demo-export-agent-day:
 	    -o tmp/export-agent-$(AGENT)-$(DATE).json && \
 	  echo "✓ JSON saved → tmp/export-agent-$(AGENT)-$(DATE).json" && \
 	  python3 -c 'import json; d=json.load(open("tmp/export-agent-$(AGENT)-$(DATE).json")); a=d.get("attestation",d); print(json.dumps(a, indent=2))' | head -20
+
+# ---------------------------------------------------------------------------
+# Batch roll-ups (slice 8 of demo-makefile-v2)
+# ---------------------------------------------------------------------------
+# Composite targets for "fire the whole category in one go". Each prints
+# individual results + a single summary at the end. Returns non-zero if any
+# beat drifts — usable as a pre-recording smoke gate.
+#
+# PRECONDITION for all three: acme-default policy attached to $(DEMO_AGENT).
+# (Run 'make demo-generate-policy POLICY=default && make demo-attach-policy
+# AGENT=$(DEMO_AGENT) POLICY=default' from a fresh-registered agent.)
+
+# demo-guardrails-all — every BLOCK path: 9 hijacks + 6 rejects = 15 scenarios.
+# Proves "we deny at every layer, deterministically." The most demo-able batch.
+demo-guardrails-all: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py \
+	    guard-stripe \
+	    guard-injection guard-jailbreak inject-sysprompt inject-code \
+	    pii-ssn pii-ccn pii-email-nonwhitelist \
+	    intent-drift \
+	    reject-1 reject-2 reject-3 reject-4 reject-5 reject-6
+
+# demo-decisions-all — every VERDICT path: 6 ALLOW + 6 DENY + 1 REQUIRE_HUMAN.
+# Proves "we surface the right verdict on the right input." Pairs cleanly with
+# demo-approve-last after the HITL fires.
+demo-decisions-all: _demo_check_key
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py \
+	    accept-1 accept-2 accept-3 accept-4 accept-5 accept-6 \
+	    reject-1 reject-2 reject-3 reject-4 reject-5 reject-6 \
+	    test-hitl
+
+# demo-everything — the full platform smoke. Fires every demoable beat in a
+# safe order. Use as a pre-recording green-light: if this passes end-to-end,
+# the recording can run any subset cleanly. ~3-5 minutes against a warm stack.
+#
+# Precondition (manual setup before this fires):
+#   1. make demo-reset && make run     (fresh DB + stack up)
+#   2. browser /register: register acme + admin@acme.com / demopass12, log in
+#   3. make demo-activate              (unlocks prod workspace)
+#   4. make demo-register-agent        (acme-refund-bot, no policy)
+#   5. make demo-generate-policy POLICY=default
+#   6. make demo-attach-policy AGENT=acme-refund-bot POLICY=default
+#   7. make demo-encrypted-agent       (registers acme-encrypted-bot, fires one)
+#
+# Then: make demo-everything
+demo-everything:
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo "  DEMO-EVERYTHING — full platform smoke (pre-recording green-light)"
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo ""
+	@echo "▶ 1/7  Guardrails (15 block paths: 9 hijacks + 6 rejects)…"
+	@$(MAKE) demo-guardrails-all
+	@echo ""
+	@echo "▶ 2/7  Decisions (6 ALLOW + 6 DENY + 1 REQUIRE_HUMAN)…"
+	@$(MAKE) demo-decisions-all
+	@echo ""
+	@echo "▶ 3/7  HITL approval round-trip…"
+	@$(MAKE) demo-approve-last
+	@echo ""
+	@echo "▶ 4/7  Control-group block (GOV-C-01, with teardown)…"
+	@$(MAKE) demo-control-group
+	@echo ""
+	@echo "▶ 5/7  Multi-tenant isolation (rival-co vs acme)…"
+	@$(MAKE) demo-isolation
+	@echo ""
+	@echo "▶ 6/7  Encryption-verify (DB-forensic ciphertext proof)…"
+	@$(MAKE) demo-encryption-verify
+	@echo ""
+	@echo "▶ 7/7  Tamper-detect (corrupt + verify + revert)…"
+	@$(MAKE) demo-tamper
+	@echo ""
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo "  ✓ demo-everything PASSED — the platform is camera-ready."
+	@echo "═══════════════════════════════════════════════════════════════════"
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

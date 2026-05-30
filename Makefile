@@ -2,7 +2,7 @@
         gen-audit-key reset-db _kill-db-conns \
         seed-prod-customer seed-sandbox-customer seed-empty-customer \
         verify-chain help \
-        demo-help demo-reset demo-activate demo-register-agent \
+        demo-help demo-reset demo-activate demo-register-agent demo-register-multi-agents \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -289,8 +289,12 @@ demo-help:
 	@echo "                                    Unlocks production workspace. No data injected."
 	@echo "  Step 5. [BY HAND] Refresh dashboard, switch to production workspace."
 	@echo "  Step 6. make demo-register-agent  Programmatically register $(DEMO_AGENT) under $(DEMO_CUSTOMER)"
-	@echo "                                    in PROD workspace with the refund-bot policy."
+	@echo "                                    in PROD workspace, NO POLICY ATTACHED (Hugo T2-5)."
 	@echo "                                    Stashes api_key → $(DEMO_API_KEY_FILE)."
+	@echo "  Step 6b. make demo-register-multi-agents"
+	@echo "                                    Register 3 ADDITIONAL agents (email/query/data) in"
+	@echo "                                    sandbox, no policies — sets up Hugo T2-5 multi-agent +"
+	@echo "                                    multi-policy beats. Override DEMO_MULTI_WORKSPACE_KIND=prod."
 	@echo "  Step 7. Real-world calls (uses the stashed prod api_key):"
 	@echo '          make demo-test-1          Small wire ($$500) → ALLOW'
 	@echo '          make demo-test-2          Send confirmation email → ALLOW'
@@ -416,14 +420,44 @@ sandbox-test: _sandbox_check_key
 # can read it back without copy/paste. The starter refund-bot policy gets
 # attached so /v1/agent-action calls aren't blocked by "no policy attached".
 demo-register-agent:
-	@echo "▶ Registering agent '$(DEMO_AGENT)' under customer '$(DEMO_CUSTOMER)'…"
+	@echo "▶ Registering agent '$(DEMO_AGENT)' under customer '$(DEMO_CUSTOMER)' (no policy attached)…"
 	@mkdir -p tmp
 	@python3 examples/python/onboard_agent.py \
 	  --customer-id $(DEMO_CUSTOMER) \
 	  --agent-id $(DEMO_AGENT) \
 	  --agent-name "$(DEMO_AGENT_NAME)" \
-	  --policy-file $(DEMO_POLICY_FILE) \
 	  --output-file $(DEMO_API_KEY_FILE)
+	@echo ""
+	@echo "  Agent is policy-LESS — /v1/agent-action calls will be blocked"
+	@echo "  ('No policies attached'). Next: 'make demo-attach-policy AGENT=$(DEMO_AGENT) POLICY=refund'"
+	@echo "  (demo-makefile-v2 spec, Hugo T2-5: create + attach are distinct steps)."
+
+# demo-register-multi-agents (spec §A) — registers 3 ADDITIONAL agents alongside
+# the primary $(DEMO_AGENT), no policies attached. Sandbox-first by default
+# (override DEMO_MULTI_WORKSPACE_KIND=prod for the prod beat). Each agent gets
+# its own api-key file in tmp/ so per-agent actions can be fired later.
+# Agent IDs are deliberately distinct from $(DEMO_AGENT) so this target can run
+# in the same flow as demo-register-agent without a 409 collision.
+DEMO_MULTI_WORKSPACE_KIND?=sandbox
+
+demo-register-multi-agents:
+	@echo "▶ Registering 3 agents under '$(DEMO_CUSTOMER)' ($(DEMO_MULTI_WORKSPACE_KIND), no policies)…"
+	@mkdir -p tmp
+	@for spec in "email-bot:Email Bot" "query-bot:Query Bot" "data-bot:Data Bot"; do \
+	  id="$(DEMO_CUSTOMER)-$${spec%%:*}"; \
+	  name="$${spec##*:}"; \
+	  echo ""; \
+	  echo "─── $$id ───────────────────────────────────────"; \
+	  python3 examples/python/onboard_agent.py \
+	    --customer-id $(DEMO_CUSTOMER) \
+	    --agent-id "$$id" \
+	    --agent-name "$$name" \
+	    --workspace-kind $(DEMO_MULTI_WORKSPACE_KIND) \
+	    --output-file "tmp/demo-$$id-api-key.txt" || exit 1; \
+	done
+	@echo ""
+	@echo "✓ 3 agents registered (no policies attached). Each key in tmp/demo-<id>-api-key.txt."
+	@echo "  Next: 'make demo-attach-policy AGENT=<id> POLICY=<id>' or 'make demo-attach-multi-policies'."
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

@@ -3,6 +3,7 @@
         seed-prod-customer seed-sandbox-customer seed-empty-customer \
         verify-chain help \
         demo-help demo-reset demo-activate demo-register-agent demo-register-multi-agents \
+        demo-generate-policy demo-generate-policies demo-attach-policy demo-attach-multi-policies demo-list-policies \
         sandbox-agent sandbox-hitl sandbox-test _sandbox_check_key \
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
@@ -458,6 +459,80 @@ demo-register-multi-agents:
 	@echo ""
 	@echo "✓ 3 agents registered (no policies attached). Each key in tmp/demo-<id>-api-key.txt."
 	@echo "  Next: 'make demo-attach-policy AGENT=<id> POLICY=<id>' or 'make demo-attach-multi-policies'."
+
+# ---------------------------------------------------------------------------
+# Policy management (slice 3 of demo-makefile-v2 — Hugo T2-5)
+# ---------------------------------------------------------------------------
+# Generate + attach are deliberately distinct visible steps, matching Hugo's
+# ask: "Hugo wants to see a policy created + linked + the approve/reject."
+# All targets default to the fintech-refund-bot persona (override PERSONA=...);
+# sandbox workspace by default for the new comprehensive flow.
+DEMO_POLICY_KIND?=sandbox
+
+# demo-generate-policy POLICY=<id> — create ONE standalone policy by reading
+# personas/$(PERSONA)/policies/$(POLICY).json. Hot-path-adjacent endpoint;
+# server force-scopes to JWT customer + the workspace header (hardened in
+# slice-3-prep). Re-running with same id under same customer is fine.
+demo-generate-policy:
+	@if [ -z "$(POLICY)" ]; then echo "✗ POLICY=<id> required (e.g. POLICY=refund). Files in $(PERSONA_DIR)/policies/"; exit 2; fi
+	@if [ ! -f "$(PERSONA_DIR)/policies/$(POLICY).json" ]; then echo "✗ no such policy file: $(PERSONA_DIR)/policies/$(POLICY).json"; exit 2; fi
+	@python3 examples/python/demo_policy_create.py \
+	  --policy-file $(PERSONA_DIR)/policies/$(POLICY).json \
+	  --policy-id $(DEMO_CUSTOMER)-$(POLICY) \
+	  --workspace-kind $(DEMO_POLICY_KIND)
+
+# demo-generate-policies — create ALL persona policies in one call. Loops over
+# refund, email, data — the three deliberately-disagreeing policies that back
+# the demo-attach-multi-policies precedence beat. Idempotent for same-customer.
+demo-generate-policies:
+	@echo "▶ Generating 3 persona policies (refund, email, data) in $(DEMO_POLICY_KIND)…"
+	@for p in refund email data; do \
+	  echo ""; \
+	  echo "─── $$p ───────────────────────────────────────"; \
+	  python3 examples/python/demo_policy_create.py \
+	    --policy-file $(PERSONA_DIR)/policies/$$p.json \
+	    --policy-id $(DEMO_CUSTOMER)-$$p \
+	    --workspace-kind $(DEMO_POLICY_KIND) || exit 1; \
+	done
+	@echo ""
+	@echo "✓ 3 policies generated. Attach with 'make demo-attach-multi-policies AGENT=<id>'."
+
+# demo-attach-policy AGENT=<id> POLICY=<id> — single attachment, the literal
+# Hugo T2-5 "create + linked, visible step" beat. POLICY here is the suffix
+# only (we prefix DEMO_CUSTOMER- to match what demo-generate-policy stored).
+demo-attach-policy:
+	@if [ -z "$(AGENT)" ] || [ -z "$(POLICY)" ]; then echo "✗ AGENT=<id> POLICY=<id> required (e.g. AGENT=$(DEMO_AGENT) POLICY=refund)"; exit 2; fi
+	@python3 examples/python/demo_policy_attach.py \
+	  --agent-id $(AGENT) \
+	  --policy-ids $(DEMO_CUSTOMER)-$(POLICY)
+
+# demo-attach-multi-policies AGENT=<id> — attaches all 3 (refund, email, data)
+# to ONE agent. The merge beat: with a $7,500+ wire,
+#   refund-policy → ALLOW       (≤ $20K is operationally fine)
+#   email-policy  → DENY        (this bot is not authorised to move money)
+#   data-policy   → REQUIRE_HUMAN (>$5K wires need a human reviewer)
+# Engine resolves precedence: REQUIRE_HUMAN > DENY > ALLOW > default_deny.
+# One target = the full deterministic merge engine narrated in one fire.
+demo-attach-multi-policies:
+	@if [ -z "$(AGENT)" ]; then echo "✗ AGENT=<id> required (e.g. AGENT=$(DEMO_AGENT))"; exit 2; fi
+	@python3 examples/python/demo_policy_attach.py \
+	  --agent-id $(AGENT) \
+	  --policy-ids $(DEMO_CUSTOMER)-refund,$(DEMO_CUSTOMER)-email,$(DEMO_CUSTOMER)-data
+	@echo ""
+	@echo '  PRECEDENCE BEAT: fire `make demo-test-hitl` ($$7,500 wire) — refund=ALLOW,'
+	@echo '  email=DENY, data=REQUIRE_HUMAN → REQUIRE_HUMAN wins (top of precedence).'
+
+# demo-list-policies AGENT=<id> — narrate which policies are attached to an
+# agent. SQL is the most credible "show what's persisted" view; the dashboard's
+# Policies page shows the same data with prettier chrome.
+demo-list-policies:
+	@if [ -z "$(AGENT)" ]; then echo "✗ AGENT=<id> required"; exit 2; fi
+	@echo "▶ Policies attached to '$(AGENT)':"
+	@psql "$(DATABASE_URL)" --tuples-only --no-align -c \
+	  "SELECT '  - ' || p.id || '  (' || p.name || ', ' || COALESCE(p.workspace_id, '-') || ')' \
+	     FROM policies p JOIN agent_policies ap ON ap.policy_id = p.id \
+	     WHERE ap.agent_id = '$(AGENT)' ORDER BY p.id;" \
+	  | grep -v '^$$' || echo "  (no policies attached)"
 
 # Step 7a/b/c — real-world scenarios. Each one is a single demo_runner.py call
 # with the scenario id; the runner sources KERNEL_API_KEY from the stashed

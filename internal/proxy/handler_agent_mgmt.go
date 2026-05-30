@@ -458,12 +458,24 @@ func (h *ProxyHandler) HandleListPolicies(w http.ResponseWriter, r *http.Request
 	w.Header().Set("Content-Type", "application/json")
 
 	if r.Method == http.MethodPost {
+		if customerID == "" {
+			http.Error(w, "Unauthorized", http.StatusUnauthorized)
+			return
+		}
 		var p policy.AgentPolicy
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			http.Error(w, "Invalid policy JSON", http.StatusBadRequest)
 			return
 		}
+		// Customer + workspace come from authentication, not the body. Prevents a
+		// body-trust cross-tenant hole (same family as fix #19). SavePolicy's
+		// ON CONFLICT WHERE same-customer guard (fix #20) is the defense-in-depth.
 		p.CustomerID = customerID
+		workspaceKind := r.Header.Get("X-Workspace-Kind")
+		if workspaceKind != "sandbox" && workspaceKind != "prod" {
+			workspaceKind = "prod"
+		}
+		p.WorkspaceID = h.CustomerStore.WorkspaceID(customerID, workspaceKind)
 
 		// Plan enforcement: block encryption on tiers that don't support it
 		if p.EncryptionEnabled {
@@ -479,9 +491,25 @@ func (h *ProxyHandler) HandleListPolicies(w http.ResponseWriter, r *http.Request
 		}
 
 		if err := h.Engine.RegisterPolicy(&p); err != nil {
+			// SavePolicy returns a recognisable error on cross-tenant id collision
+			// (fix #20). Surface as 409 so callers can react to "id taken" cleanly.
+			if strings.Contains(err.Error(), "different customer") {
+				http.Error(w, "Policy id already exists under a different customer", http.StatusConflict)
+				return
+			}
 			http.Error(w, "Failed to register policy: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
+
+		// Audit the config-plane change (mirrors EventPolicyAttached, EventAgentCreated etc.)
+		audit.Log(audit.AuditEntry{
+			Event:       audit.EventPolicyCreated,
+			CustomerID:  customerID,
+			WorkspaceID: p.WorkspaceID,
+			Result:      fmt.Sprintf("Created policy %s (%d rules)", p.ID, len(p.Rules)),
+			Tags:        []string{"config_change", "policy_create"},
+		})
+
 		w.WriteHeader(http.StatusCreated)
 		json.NewEncoder(w).Encode(map[string]string{"status": "created", "id": p.ID})
 		return

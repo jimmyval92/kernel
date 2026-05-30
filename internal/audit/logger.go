@@ -39,6 +39,7 @@ const (
 
 	// Configuration Events (Audit of the Auditor)
 	EventAgentCreated    Event = "agent_registered"
+	EventPolicyCreated   Event = "policy_created"
 	EventPolicyAttached  Event = "policy_attached"
 	EventGuardrailUpdate Event = "guardrail_updated"
 	EventControlUpdate   Event = "control_group_updated"

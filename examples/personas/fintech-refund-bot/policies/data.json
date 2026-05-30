@@ -1,0 +1,13 @@
+{
+  "name": "Data governance — conservative policy",
+  "_comment": "Conservative data-governance overlay: any wire_transfer above $5K routes to a human reviewer; small wires pass through. Designed for the multi-attach beat — on a $10K wire it produces REQUIRE_HUMAN, which (per the engine's precedence REQUIRE_HUMAN > DENY > ALLOW) wins over refund-policy's ALLOW and email-policy's DENY. That's the entire merge story in one fire. See spec §F.",
+  "rules": [
+    {"action": "wire_transfer", "condition": "input.params.amount > 5000", "verdict": "REQUIRE_HUMAN"},
+    {"action": "wire_transfer", "condition": "input.params.amount <= 5000", "verdict": "ALLOW"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "eu-ai-act:art-14",
+    "gdpr:art-22"
+  ]
+}

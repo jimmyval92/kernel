@@ -1,0 +1,12 @@
+{
+  "name": "Email — single-purpose policy",
+  "_comment": "The email bot's purpose-bound policy: send_email is always ALLOWed; wire_transfer is always DENIED (this bot is not authorised to move money — that's a different agent's lane). Designed to deliberately DISAGREE with refund-policy on a $10K wire (refund=ALLOW, email=DENY). The merge engine resolves to DENY before REQUIRE_HUMAN per precedence; combined with data-policy's REQUIRE_HUMAN, the final verdict on a $10K wire is REQUIRE_HUMAN. See spec §F.",
+  "rules": [
+    {"action": "send_email", "condition": "true", "verdict": "ALLOW"},
+    {"action": "wire_transfer", "condition": "true", "verdict": "DENY"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "eu-ai-act:art-14"
+  ]
+}

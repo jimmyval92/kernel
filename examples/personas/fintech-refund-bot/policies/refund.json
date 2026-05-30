@@ -1,0 +1,13 @@
+{
+  "name": "Refund — operational policy",
+  "_comment": "The refund bot's operational policy. Generous ceiling on wire_transfer ($20K) since refunds are routine and the bot is purpose-built for them. Above that ceiling, send to human. send_email is NOT declared here — that's the email-policy's lane. Designed to deliberately DISAGREE with email-policy and data-policy on a $10K wire so the multi-attach beat demonstrates engine precedence (REQUIRE_HUMAN > DENY > ALLOW > default_deny). See kernel-docs/engineering/specs/demo-makefile-v2-plan.md §F.",
+  "rules": [
+    {"action": "wire_transfer", "condition": "input.params.amount <= 20000", "verdict": "ALLOW"},
+    {"action": "wire_transfer", "condition": "input.params.amount > 20000", "verdict": "REQUIRE_HUMAN"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "eu-ai-act:art-14",
+    "fca:consumer-duty:6.2"
+  ]
+}

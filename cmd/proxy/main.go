@@ -22,8 +22,14 @@ import (
 
 func main() {
 	vaultConfigPath := flag.String("config", "config/vault.yaml", "Path to vault.yaml system config")
-	port := flag.String("port", "8080", "Port to listen on")
+	port := flag.String("port", "", "Port to listen on (overrides $PORT env)")
 	flag.Parse()
+	if *port == "" {
+		*port = os.Getenv("PORT")
+	}
+	if *port == "" {
+		*port = "8080"
+	}
 
 	logging.Init()
 	slog.Info("kernel starting")

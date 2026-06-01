@@ -1,0 +1,46 @@
+# Build-context exclusions for deployments/Dockerfile.
+#
+# The Dockerfile uses explicit COPYs (go.mod, go.sum, cmd/, internal/, config/),
+# so technically nothing else lands in the image. This file is a defense-in-
+# depth + build-speed measure:
+#   - speeds up `docker build` (the daemon doesn't have to tar up tmp/ or .git)
+#   - prevents future `COPY . .` regressions from leaking secrets
+#   - makes the build context auditable: only what's listed below crosses the
+#     daemon boundary
+
+# Secrets + local state — NEVER ship in an image
+tmp/
+*.pem
+*.key
+
+# VCS
+.git
+.gitignore
+.gitattributes
+
+# Tests + dev artifacts
+data/
+scratch/
+tasks/
+docs/
+examples/
+scripts/
+proxy/
+
+# Editor / OS junk
+.DS_Store
+.vscode/
+.idea/
+.claude/
+*.swp
+*.log
+
+# Docs (separate from the docs/ dir above)
+*.md
+
+# Deployment configs unless explicitly needed in the image
+deployments/docker-compose.yaml
+
+# Apps (dashboard ships from its own repo)
+# This shouldn't exist here but belt-and-suspenders.
+apps/

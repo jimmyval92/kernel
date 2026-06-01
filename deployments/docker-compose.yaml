@@ -1,18 +1,62 @@
-version: '3.8'
+# Local-dev convenience stack. The canonical dev loop is `make run` (binary
+# on host + bun dev for the dashboard); this compose file exists for parity
+# checks ("does the container behave the same as the binary?") and for
+# anyone who wants to spin up a self-contained proxy + Postgres in one go.
+#
+# Usage:
+#   cd deployments
+#   docker compose up --build
+#
+# Secrets (the proxy refuses to boot without DATABASE_URL; the audit signing
+# key + JWT secret default to ephemeral values if unset, which is fine for
+# local dev but breaks the audit chain across restarts). To persist the
+# audit chain locally, generate a key on the host first:
+#   make gen-audit-key
+# Then export it before `docker compose up`:
+#   export KERNEL_AUDIT_SIGNING_KEY_PRIVATE="$(cat ../tmp/audit-priv.pem)"
 
 services:
   proxy:
-    build: 
+    build:
       context: ..
       dockerfile: deployments/Dockerfile
     ports:
       - "8080:8080"
     environment:
-      - VAULT_MASTER_KEY=${VAULT_MASTER_KEY}
-      - DATABASE_URL=postgres://vault:vault@db:5432/kernel
-      - LOG_LEVEL=debug
-    volumes:
-      - ../config:/app/config
+      # Connection to the bundled postgres service below. `db` is the docker
+      # compose DNS name.
+      DATABASE_URL: postgres://kernel:kernel@db:5432/onkernel_db?sslmode=disable
+
+      # CORS — point at wherever your dashboard runs locally. Default matches
+      # apps/kernel-dashboard's vite config (server.port: 8081).
+      CORS_ORIGIN: ${CORS_ORIGIN:-http://localhost:8081}
+
+      # Public sandbox feature flag (seeds the playground tenant on first boot).
+      PLAYGROUND_ENABLED: ${PLAYGROUND_ENABLED:-true}
+
+      # Admin allowlist — comma-separated emails permitted to hit /api/admin/*.
+      # Empty value = admin surface closed, which is the safe default.
+      KERNEL_ADMIN_EMAILS: ${KERNEL_ADMIN_EMAILS:-dev@onkernel.ai}
+
+      # Audit chain signing key (Ed25519 PEM). If unset the proxy generates an
+      # ephemeral key and warns; chain integrity won't survive a container
+      # restart. Set on the host via `make gen-audit-key` + export.
+      KERNEL_AUDIT_SIGNING_KEY_PRIVATE: ${KERNEL_AUDIT_SIGNING_KEY_PRIVATE:-}
+
+      # JWT signing secret (HMAC). Ephemeral if unset → tokens invalidate
+      # across restarts, which is fine for dev.
+      JWT_SECRET: ${JWT_SECRET:-}
+
+      # AES-256 key (hex) used to encrypt OAuth tokens at rest for the Slack
+      # integration. Optional in dev (Slack integration won't work without it).
+      KERNEL_INTEGRATIONS_KEY: ${KERNEL_INTEGRATIONS_KEY:-}
+
+      # Slack OAuth app credentials — leave empty unless testing the
+      # /api/integrations/slack/* flow against a real Slack app.
+      KERNEL_SLACK_CLIENT_ID: ${KERNEL_SLACK_CLIENT_ID:-}
+      KERNEL_SLACK_CLIENT_SECRET: ${KERNEL_SLACK_CLIENT_SECRET:-}
+      KERNEL_SLACK_SIGNING_SECRET: ${KERNEL_SLACK_SIGNING_SECRET:-}
+      KERNEL_SLACK_REDIRECT_URL: ${KERNEL_SLACK_REDIRECT_URL:-}
     depends_on:
       db:
         condition: service_healthy
@@ -20,15 +64,15 @@ services:
   db:
     image: postgres:16-alpine
     environment:
-      POSTGRES_USER: vault
-      POSTGRES_PASSWORD: vault
-      POSTGRES_DB: kernel
+      POSTGRES_USER: kernel
+      POSTGRES_PASSWORD: kernel
+      POSTGRES_DB: onkernel_db
     ports:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U vault"]
+      test: ["CMD-SHELL", "pg_isready -U kernel -d onkernel_db"]
       interval: 5s
       timeout: 3s
       retries: 5

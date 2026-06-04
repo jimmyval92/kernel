@@ -520,6 +520,11 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			Context:    actionCtx,
 		})
 
+		// Sprint 03 §2 / ADR-0007 — email the customer's admins about the
+		// pending approval. Dispatcher Send* is itself async; helper just
+		// looks up the admin list. Errors are logged + dropped.
+		h.emailHITLPending(r.Context(), agent.CustomerID, pending.ID, &escalationRationale)
+
 		// Sprint 03 §4 — emit hitl.requested.
 		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]interface{}{
 			"customer_id": agent.CustomerID,

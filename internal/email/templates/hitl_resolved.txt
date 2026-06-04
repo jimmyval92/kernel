@@ -1,0 +1,12 @@
+Kernel — approval resolved
+
+Approval ID:    {{.ApprovalID}}
+Customer:       {{.CustomerID}}
+Decision:       {{.Decision}}
+{{- if .Reason}}
+Reason:         {{.Reason}}
+{{- end}}
+
+No further action is required for this approval.
+
+— Kernel

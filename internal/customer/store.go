@@ -223,6 +223,56 @@ func (s *Store) ListUsers(customerID string) ([]User, error) {
 	return users, nil
 }
 
+// ListAdminEmails returns the email addresses of every active admin user
+// (role='admin', status='active') for a customer. Used by the email
+// dispatcher to fan out HITL + tamper-detected alerts to the people
+// authorised to act on them. Returns an empty slice (never nil) so the
+// caller can range over the result without a nil check.
+func (s *Store) ListAdminEmails(customerID string) ([]string, error) {
+	if customerID == "" {
+		return []string{}, nil
+	}
+	rows, err := s.db.Query(
+		"SELECT email FROM users WHERE customer_id = $1 AND role = $2 AND status = 'active'",
+		customerID, string(RoleAdmin),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var e string
+		if rows.Scan(&e) == nil && e != "" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// ListAllAdminEmails returns every active admin email across ALL customers.
+// Used by SendTamperDetected when verify_chain.go runs as the periodic-job
+// runner and needs to alert every admin in the system (per spec §2). For a
+// single-customer alert path, use ListAdminEmails(customerID) instead.
+func (s *Store) ListAllAdminEmails() ([]string, error) {
+	rows, err := s.db.Query(
+		"SELECT email FROM users WHERE role = $1 AND status = 'active'",
+		string(RoleAdmin),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var e string
+		if rows.Scan(&e) == nil && e != "" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteUser(customerID, userID string) error {
 	_, err := s.db.Exec("DELETE FROM users WHERE customer_id = $1 AND id = $2", customerID, userID)
 	return err

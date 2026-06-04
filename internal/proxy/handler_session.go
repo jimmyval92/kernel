@@ -373,6 +373,11 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 			RegulatoryAnchor: policyAnchors,
 		})
 
+		// Sprint 03 §2 / ADR-0007 — HITL pending email. The 3-step flow doesn't
+		// carry a structured rationale here; helper falls back to the generic
+		// "approval needed" body keyed on customer_id + approval_id.
+		h.emailHITLPending(r.Context(), agent.CustomerID, pending.ID, nil)
+
 		// Sprint 03 §4 — emit hitl.requested.
 		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]interface{}{
 			"customer_id": agent.CustomerID,
@@ -383,6 +388,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 			"currency":    currency,
 			"chain_id":    chainID,
 		})
+
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
 		json.NewEncoder(w).Encode(map[string]interface{}{

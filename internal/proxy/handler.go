@@ -11,6 +11,7 @@ import (
 	"github.com/onkernel/kernel/internal/control"
 	"github.com/onkernel/kernel/internal/crypto"
 	"github.com/onkernel/kernel/internal/customer"
+	"github.com/onkernel/kernel/internal/email"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/integration"
 	"github.com/onkernel/kernel/internal/integration/slack"
@@ -65,8 +66,8 @@ type ProxyHandler struct {
 	// Sprint 03 §4 — outbound webhooks. Trigger sites call
 	// h.WebhookDispatcher.EmitEvent(...) after their existing audit.Log.
 	// Always non-nil after BuildProxyHandler so trigger sites don't nil-check.
-	WebhookStore        *webhook.PgStore
-	WebhookDispatcher   *webhook.Dispatcher
+	WebhookStore      *webhook.PgStore
+	WebhookDispatcher *webhook.Dispatcher
 	// WebhookURLValidator gates customer-supplied URLs at create+patch
 	// time (the worker carries its own copy for send-time DNS-rebinding
 	// defense). Production wiring sets DefaultValidator; integration
@@ -75,6 +76,12 @@ type ProxyHandler struct {
 	// back to DefaultValidator. There is intentionally NO env-var
 	// equivalent — see url_safety.go's threat-model block.
 	WebhookURLValidator webhook.URLValidator
+
+	// Sprint 03 §2 / ADR-0007 — transactional email dispatcher. Always non-nil
+	// after BuildProxyHandler (LogDispatcher fallback when no provider configured),
+	// so trigger sites can call e.g. h.EmailDispatcher.SendHITLPending(...)
+	// without nil-checking.
+	EmailDispatcher email.Dispatcher
 }
 
 func NewProxyHandler(engine *policy.Engine, agentStore identity.AgentStore, tokenStore *token.TokenStore, targetMap map[string]string, cm *circuit.Manager, as approval.ApprovalStore, sessStore *session.Store, controlStore control.Store, pm *plan.Manager, cs *customer.Store, ns *notification.Service, ps *policy.PgPolicyStore, aus *audit.PgAuditStore) *ProxyHandler {

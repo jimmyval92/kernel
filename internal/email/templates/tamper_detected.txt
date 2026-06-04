@@ -1,0 +1,19 @@
+[URGENT] Kernel — audit chain TAMPER DETECTED
+
+Chain verification for customer "{{.CustomerID}}" failed at chain_seq
+{{.BadChainSeq}}. The stored hash does not match a recomputation from the
+canonical row content.
+
+Expected: {{.ExpectedHash}}
+Stored:   {{.StoredHash}}
+
+This indicates the audit table was modified outside the proxy's write path
+(direct SQL UPDATE, a restored backup, a hostile actor). Treat as a
+SECURITY INCIDENT until proven otherwise.
+
+Next steps:
+  1. Lock down DB write access.
+  2. Compare against the most recent signed digest.
+  3. Open an incident in the runbook and notify the founding team.
+
+— Kernel Security

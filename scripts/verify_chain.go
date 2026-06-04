@@ -27,10 +27,12 @@
 package main
 
 import (
+	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"crypto/x509"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"flag"
@@ -44,13 +46,16 @@ import (
 	"github.com/lib/pq"
 
 	"github.com/onkernel/kernel/internal/audit"
+	"github.com/onkernel/kernel/internal/customer"
 	"github.com/onkernel/kernel/internal/database"
+	"github.com/onkernel/kernel/internal/email"
 )
 
 func main() {
 	customerID := flag.String("customer", "", "Customer ID to verify.")
 	pubKeyPath := flag.String("pubkey", "", "Path to PEM-encoded Ed25519 public key. Mutually exclusive with -pubkey-url.")
 	pubKeyURL := flag.String("pubkey-url", "http://localhost:8080/.well-known/kernel-audit-signing-key.pem", "URL to fetch the PEM public key from. Default = locally-running proxy.")
+	alertOnTamper := flag.Bool("alert", false, "On any tamper-detection exit, fire a tamper_detected email to all active admins of the affected customer (Sprint 03 §2). Uses POSTMARK_SERVER_TOKEN if set; otherwise records a skipped row in email_log. Meant for the periodic-job runner — a Cloud Run scheduled invocation polls each customer's chain and fires this with -alert.")
 	flag.Parse()
 
 	if *customerID == "" {
@@ -155,6 +160,9 @@ func main() {
 		// Check 1: sequence monotonicity.
 		if storedSeq != expectedSeq {
 			fmt.Printf("✗ SEQUENCE GAP at chain_seq=%d (expected %d)\n", storedSeq, expectedSeq)
+			if *alertOnTamper {
+				fireTamperAlert(db, *customerID, storedSeq, "", "")
+			}
 			os.Exit(1)
 		}
 
@@ -174,6 +182,9 @@ func main() {
 			fmt.Printf("  expected chain_hash: %x\n", recomputed)
 			fmt.Printf("  stored   chain_hash: %x\n", storedHash)
 			fmt.Printf("  event=%s action=%s — most likely a column in this row was mutated post-write.\n", e.Event, e.Action)
+			if *alertOnTamper {
+				fireTamperAlert(db, *customerID, storedSeq, hex.EncodeToString(recomputed), hex.EncodeToString(storedHash))
+			}
 			os.Exit(2)
 		}
 
@@ -181,6 +192,9 @@ func main() {
 		if !ed25519.Verify(pubKey, storedHash, storedSig) {
 			fmt.Printf("✗ SIGNATURE INVALID at chain_seq=%d\n", storedSeq)
 			fmt.Printf("  hash matches but Ed25519.Verify failed — either chain_hash was edited after signing, or the key changed (was an ephemeral dev signer used at write time?).\n")
+			if *alertOnTamper {
+				fireTamperAlert(db, *customerID, storedSeq, "", hex.EncodeToString(storedHash))
+			}
 			os.Exit(3)
 		}
 
@@ -235,6 +249,40 @@ func loadPublicKey(path, url string) (ed25519.PublicKey, error) {
 		return nil, fmt.Errorf("public key is not Ed25519 (got %T)", parsed)
 	}
 	return pub, nil
+}
+
+// fireTamperAlert sends a tamper_detected email to every active admin of the
+// affected customer. Uses POSTMARK_SERVER_TOKEN when set; otherwise falls back
+// to LogDispatcher (still writes an email_log row). Synchronously waits a
+// short window for the dispatcher goroutines to land before returning — this
+// CLI exits on tamper detection and we don't want the alert lost to a race.
+func fireTamperAlert(db *sql.DB, customerID string, badSeq int64, expectedHashHex, storedHashHex string) {
+	cs := customer.NewStore(db)
+	admins, err := cs.ListAdminEmails(customerID)
+	if err != nil {
+		fmt.Printf("⚠ -alert: list admins for %q failed: %v\n", customerID, err)
+		return
+	}
+	if len(admins) == 0 {
+		fmt.Printf("⚠ -alert: no active admins to notify for %q\n", customerID)
+		return
+	}
+	logStore := email.NewPgLogStore(db)
+	var dispatcher email.Dispatcher
+	if token := os.Getenv("POSTMARK_SERVER_TOKEN"); token != "" {
+		dashURL := os.Getenv("DASHBOARD_URL")
+		if dashURL == "" {
+			dashURL = "https://app.onkernel.ai"
+		}
+		dispatcher = email.NewPostmarkDispatcher(email.NewPostmarkClient(token), logStore, dashURL)
+	} else {
+		dispatcher = email.NewLogDispatcher(logStore)
+	}
+	dispatcher.SendTamperDetected(context.Background(), customerID, badSeq, expectedHashHex, storedHashHex, admins)
+	// Dispatcher Send* is async; this CLI exits next. Sleep long enough that
+	// the goroutine's HTTP POST + email_log INSERT both complete.
+	time.Sleep(6 * time.Second)
+	fmt.Printf("✓ -alert: notified %d admin(s) of %q\n", len(admins), customerID)
 }
 
 func bytesEqual(a, b []byte) bool {

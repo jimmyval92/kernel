@@ -118,6 +118,10 @@ func main() {
 	http.HandleFunc("/api/customers/keys", auth.AuthMiddleware(pHandler.HandleRegisterKey))
 	http.HandleFunc("/api/auth/login", pHandler.HandleLogin)
 	http.HandleFunc("/api/auth/me", pHandler.HandleAuthMe)
+	// Sprint 03 §2 / ADR-0007 — public, unauthenticated. Always returns 200 OK
+	// (rate-limited per email server-side) so an attacker can't enumerate
+	// registered emails by probing this endpoint.
+	http.HandleFunc("/api/auth/forgot-password", pHandler.HandleForgotPassword)
 
 	// Sprint 03 §4 — outbound webhooks. The dispatcher pattern matches
 	// /api/agents/ — one prefix handler routes by suffix because Go's

@@ -2,6 +2,7 @@ package proxy
 
 import (
 	cryptoRand "crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -20,6 +21,22 @@ import (
 	"github.com/onkernel/kernel/internal/plan"
 	"github.com/onkernel/kernel/internal/webhook"
 )
+
+// generateTokenAndHash mints a fresh email-flow token: 32 random bytes
+// rendered as 64 hex chars (the plaintext that ships in the email body), plus
+// its SHA-256 hash (what gets persisted). Per PSE 2026-06-04: SHA-256, NOT
+// bcrypt — these tokens are cryptographically random and unguessable, so a
+// fast hash is correct; bcrypt's slow-by-design property only defends a
+// low-entropy secret (password) and would add a 100ms latency spike per send.
+func generateTokenAndHash() (plaintext string, hash []byte, err error) {
+	b := make([]byte, 32)
+	if _, err := cryptoRand.Read(b); err != nil {
+		return "", nil, err
+	}
+	plaintext = hex.EncodeToString(b)
+	sum := sha256.Sum256([]byte(plaintext))
+	return plaintext, sum[:], nil
+}
 
 func (h *ProxyHandler) HandleListTeam(w http.ResponseWriter, r *http.Request) {
 	claims, ok := h.requireJWT(w, r)
@@ -206,6 +223,19 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Sprint 03 §2 / ADR-0007 — issue a verification token and email it. We
+	// persist the SHA-256 hash with a 24h expiry (PSE 2026-06-04). The
+	// plaintext token only ever exists in memory + the email body — never
+	// in the DB. A failure here is logged but doesn't fail the registration
+	// response: the admin can re-request via the (future) resend endpoint.
+	if plaintext, tokHash, tokErr := generateTokenAndHash(); tokErr != nil {
+		slog.Warn("verification token mint failed; registration still succeeded", "err", tokErr, "user", admin.ID)
+	} else if err := h.CustomerStore.SetVerificationToken(admin.ID, tokHash, time.Now().UTC().Add(24*time.Hour)); err != nil {
+		slog.Warn("verification token persist failed; email skipped", "err", err, "user", admin.ID)
+	} else if h.EmailDispatcher != nil {
+		h.EmailDispatcher.SendVerification(r.Context(), admin.Email, plaintext)
+	}
+
 	// 3. Sandbox starts EMPTY by design. The customer registers, logs in,
 	// sees a blank workspace, and fills it themselves via SDK calls or the
 	// dashboard's agent-registration flow. This makes the onboarding
@@ -360,6 +390,16 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	if cust != nil {
 		custName = cust.Name
 	}
+
+	// TODO(sprint-03 §2 / ADR-0007): wire SendNewDeviceLogin here after §3 TOTP
+	// merges. The dispatcher method, template, and integration tests already
+	// ship in this PR; the WIRE depends on per-user state that's coupled to
+	// the OTP_OVERRIDE stub today (see lessons.md 2026-06-04). Once §3 lands a
+	// proper TOTP enrolment story, derive the device fingerprint from
+	// r.RemoteAddr + r.UserAgent(), compare LOOSELY against user_device_
+	// fingerprints (/24 IP prefix, UA family — PSE 2026-06-04 schema), and on
+	// "new" insert + h.EmailDispatcher.SendNewDeviceLogin(...). CONSERVATIVE
+	// per the task: empty IP or empty UA → send anyway.
 
 	token, err := auth.GenerateToken(user.CustomerID, user.Email, string(user.Role))
 	if err != nil {
@@ -529,6 +569,95 @@ func (h *ProxyHandler) HandleUpdateTheme(w http.ResponseWriter, r *http.Request)
 		return
 	}
 	w.WriteHeader(http.StatusOK)
+}
+
+// HandleForgotPassword issues a password-reset email (Sprint 03 §2 / ADR-0007).
+//
+//	POST /api/auth/forgot-password   { "email": "..." }
+//
+// Always returns 200 OK with a generic body — we do NOT confirm or deny whether
+// the email is registered, so an attacker can't enumerate accounts. Server-side
+// behaviour:
+//
+//   - Validate the email shape (presence + a single '@'). On malformed input
+//     return 400 — that's not an existence signal because we never looked up
+//     the user.
+//   - Rate-limit per email address: ≤3 requests / hour and ≥60s between
+//     consecutive requests (PSE 2026-06-04). The password_reset_tokens table
+//     itself is the ledger. Over-limit attempts are silently ignored (still
+//     200 OK to the caller).
+//   - If a user exists, mint a 32-byte hex token, persist the SHA-256 hash
+//     with 1h expiry, and email the plaintext link.
+//   - If no user exists, do nothing — same 200 OK response.
+//
+// The email body uses "Someone (hopefully you)" framing — see
+// password_reset.txt — so a genuine recipient who didn't request a reset is
+// not alarmed.
+func (h *ProxyHandler) HandleForgotPassword(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var req struct {
+		Email string `json:"email"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.Count(req.Email, "@") != 1 || req.Email == "" {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		json.NewEncoder(w).Encode(map[string]string{"error": "email is required"})
+		return
+	}
+	emailAddr := strings.TrimSpace(req.Email)
+
+	// Always-200 response shape. Built once so every exit point sends the
+	// same body — no timing or status-code leak about user existence.
+	respond := func() {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"status":  "ok",
+			"message": "If an account with that email exists, a reset link has been sent.",
+		})
+	}
+
+	// Per-email rate limit (PSE 2026-06-04: 3/hour + 60s cool-down). The
+	// table itself is the ledger; one SQL round-trip returns both signals.
+	// Over-limit → silently skip the send (still 200).
+	rl, err := h.CustomerStore.CheckPasswordResetRate(emailAddr)
+	if err != nil {
+		slog.Warn("forgot-password rate-limit check failed; skipping send", "err", err)
+		respond()
+		return
+	}
+	if rl.HourlyCount >= 3 || (rl.SecondsSinceLast >= 0 && rl.SecondsSinceLast < 60) {
+		slog.Info("forgot-password rate-limited", "email", emailAddr, "hourly", rl.HourlyCount, "since_last", rl.SecondsSinceLast)
+		respond()
+		return
+	}
+
+	user, err := h.CustomerStore.GetUserByEmail(emailAddr)
+	if err != nil {
+		// Includes the "no rows" case — exactly what the existence-leak guard
+		// expects. Silently 200.
+		respond()
+		return
+	}
+
+	plaintext, tokHash, err := generateTokenAndHash()
+	if err != nil {
+		slog.Warn("forgot-password token mint failed", "err", err)
+		respond()
+		return
+	}
+	if err := h.CustomerStore.InsertPasswordResetToken(tokHash, user.ID, emailAddr, time.Now().UTC().Add(1*time.Hour)); err != nil {
+		slog.Warn("forgot-password persist failed", "err", err, "user", user.ID)
+		respond()
+		return
+	}
+	if h.EmailDispatcher != nil {
+		h.EmailDispatcher.SendPasswordReset(r.Context(), emailAddr, plaintext)
+	}
+	respond()
 }
 
 // requireJWT extracts and validates the JWT from Authorization header

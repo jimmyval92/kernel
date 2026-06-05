@@ -73,13 +73,25 @@ func (d *Dispatcher) emit(customerID string, eventType EventType, payload interf
 	}
 }
 
-// signPayload returns the lowercase-hex HMAC-SHA256 of body, keyed by the
-// customer's per-endpoint secret. The customer recomputes this against
-// `<request body bytes>` and compares to the X-Kernel-Signature header
-// (minus the `sha256=` prefix). Constant-time on the customer side via
-// `hmac.equal` — see the Python receiver example in the test file.
-func signPayload(body, secret []byte) string {
+// signPayloadV1 returns the lowercase-hex HMAC-SHA256 over the canonical
+// signing string `<unix-timestamp> + "." + <raw body bytes>`. The customer
+// recomputes the same string on receipt and compares constant-time to the
+// `v1=` field of X-Kernel-Signature. This is the Stripe pattern; the
+// timestamp-in-signature defeats the replay attack the body-only signature
+// allowed (a captured delivery could be re-POSTed hours later).
+//
+// Receivers MUST also enforce `abs(now - t) <= 300s` before accepting,
+// independently of the HMAC check — otherwise a long-stored capture stays
+// valid forever. See the Python receiver doc example in the integration
+// test file for the canonical verifier shape.
+//
+// The signing-string format (`ts + "." + body`) is part of the public API
+// contract — any change to it MUST go through a v2 header field (v2=<hex>)
+// shipped alongside v1 for a deprecation window, NOT a silent rotation.
+func signPayloadV1(timestamp string, body, secret []byte) string {
 	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte(timestamp))
+	mac.Write([]byte("."))
 	mac.Write(body)
 	return hex.EncodeToString(mac.Sum(nil))
 }

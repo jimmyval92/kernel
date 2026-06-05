@@ -150,9 +150,51 @@ func (w *Worker) endpointForDelivery(endpointID string) (*Endpoint, error) {
 	return &e, nil
 }
 
-// deliver: decrypt secret, sign payload, POST, classify response, record.
+// deliver: re-validate URL (DNS rebinding defense), decrypt secret, sign
+// payload over `timestamp + "." + body` (replay defense), POST, classify
+// response, record.
+//
+// SECRET RESOLUTION SEMANTICS — load-bearing for customers calling
+// /api/webhooks/{id}/rotate-secret while deliveries are in flight:
+//
+//   The secret used for the HMAC is read from the endpoint row at SIGN
+//   time (right here, every attempt), NOT at enqueue time. Concretely:
+//   a delivery row enqueued at T0 + a rotate-secret call at T1 + this
+//   attempt at T2 (where T0 < T1 < T2) will sign with the NEW secret.
+//
+//   The customer-facing contract is: "after rotating, update your
+//   verifier BEFORE re-enabling traffic — or in-flight deliveries will
+//   401 at your receiver." This is the simpler / safer semantic (we
+//   never need to persist multiple secret generations per endpoint).
+//   The /rotate-secret response body surfaces this warning.
+//
+// REPLAY DEFENSE — the X-Kernel-Signature header carries `t=<unix>,v1=<hex>`
+// where the HMAC is over `unix + "." + body`. Receivers MUST reject any
+// delivery whose `t` is more than 5 minutes from their own clock (Stripe
+// pattern). The Python receiver doc example in webhook_outbound_
+// integration_test.go demonstrates the tolerance check.
+//
+// SSRF / DNS REBINDING — ValidateWebhookURLAtSendTime re-resolves the host
+// every attempt. A customer registering innocent-public-host.example
+// (clean public A record at create time), then flipping its A record to
+// 169.254.169.254 before the first attempt, gets `failed_permanently_at`
+// stamped with "resolved to private address" here, not metadata leaked.
 func (w *Worker) deliver(ctx context.Context, ep Endpoint, d Delivery) {
 	now := time.Now().UTC()
+	if err := ValidateWebhookURLAtSendTime(ctx, ep.URL); err != nil {
+		// Treat ANY pass-2 SSRF rejection as permanent — the URL has been
+		// quarantined; we don't want to retry it. A transient DNS lookup
+		// failure (no IPs returned at all) is also permanent here rather
+		// than retryable, because the host's been broken for the entire
+		// backoff window leading up to this claim — a real-CI customer
+		// would have seen it before us. Surfaces in
+		// GET /deliveries with body="resolved to private address".
+		body := "url validation failed at send time: " + err.Error()
+		_ = w.store.RecordAttempt(d.ID, now, AttemptOutcome{
+			Status: 0, Body: body, FailedPermanently: true,
+		})
+		return
+	}
 	secret, err := decryptSecret(w.enc, ep.SecretEncrypted)
 	if err != nil {
 		_ = w.store.RecordAttempt(d.ID, now, AttemptOutcome{
@@ -160,7 +202,9 @@ func (w *Worker) deliver(ctx context.Context, ep Endpoint, d Delivery) {
 		})
 		return
 	}
-	sig := signPayload(d.Payload, secret)
+	tsUnix := now.Unix()
+	tsStr := strconv.FormatInt(tsUnix, 10)
+	sig := signPayloadV1(tsStr, d.Payload, secret)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ep.URL, bytes.NewReader(d.Payload))
 	if err != nil {
@@ -170,10 +214,12 @@ func (w *Worker) deliver(ctx context.Context, ep Endpoint, d Delivery) {
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("X-Kernel-Signature", "sha256="+sig)
+	// Stripe-style scheme: t=<unix>,v1=<hex>. Receivers MUST verify
+	// abs(now - t) <= 300s then compare v1 to HMAC(secret, t + "." + body).
+	req.Header.Set("X-Kernel-Signature", "t="+tsStr+",v1="+sig)
 	req.Header.Set("X-Kernel-Event", d.EventType)
 	req.Header.Set("X-Kernel-Delivery", d.ID)
-	req.Header.Set("X-Kernel-Timestamp", strconv.FormatInt(now.Unix(), 10))
+	req.Header.Set("X-Kernel-Timestamp", tsStr)
 
 	resp, err := w.client.Do(req)
 	if err != nil {

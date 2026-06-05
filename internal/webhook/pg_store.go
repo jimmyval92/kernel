@@ -210,6 +210,18 @@ func (s *PgStore) ClaimNextReady(now time.Time) (*Delivery, error) {
 	var lastStatus sql.NullInt32
 	var lastBody sql.NullString
 	var deliveredAt, failedAt sql.NullTime
+	// Backoff CASE multiplied by (0.8 + random() * 0.4) — ±20% jitter.
+	// Without jitter, 100 endpoints all 5xx'ing simultaneously on a brief
+	// upstream outage will all retry at exactly the same intervals,
+	// thundering the recovered receiver in lock-step. The ±20% spread is
+	// well below the inter-bucket gap (1s → 5s, 5s → 30s, …) so it never
+	// reorders attempts within a single delivery's schedule.
+	//
+	// random() is computed per-row by Postgres on every claim attempt, so
+	// the jitter is sampled fresh each time a row is rejected for being
+	// too early — not frozen at insert. A row that gets pushed back 0.8×
+	// once will be sampled fresh on the next poll, which is the behavior
+	// we want (the jitter is anti-correlation, not a per-row commitment).
 	err := s.db.QueryRow(
 		`SELECT id, endpoint_id, event_type, event_id, payload, attempt_count,
 		        last_attempt_at, last_response_status, last_response_body,
@@ -226,7 +238,7 @@ func (s *PgStore) ClaimNextReady(now time.Time) (*Delivery, error) {
 		           WHEN 4 THEN INTERVAL '5 minutes'
 		           ELSE INTERVAL '1 hour'
 		         END
-		       ) <= $2)
+		       ) * (0.8 + random() * 0.4) <= $2)
 		 ORDER BY created_at ASC LIMIT 1`,
 		MaxAttempts, now,
 	).Scan(&d.ID, &d.EndpointID, &d.EventType, &d.EventID, &d.Payload, &d.AttemptCount,

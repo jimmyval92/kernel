@@ -26,6 +26,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"time"
@@ -56,8 +57,12 @@ func (h *ProxyHandler) HandleCreateWebhookEndpoint(w http.ResponseWriter, r *htt
 		http.Error(w, "url is required", http.StatusBadRequest)
 		return
 	}
-	if !strings.HasPrefix(req.URL, "https://") && !strings.HasPrefix(req.URL, "http://") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url must be http(s)"})
+	// Sprint 03 §4 — SSRF guard. Reject http(s)-only and any URL whose host
+	// resolves to a private/loopback/link-local address (cloud metadata
+	// endpoints are the canonical abuse). Worker also re-resolves at send
+	// time to defeat DNS rebinding — see internal/webhook/url_safety.go.
+	if err := webhook.ValidateWebhookURL(req.URL); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": webhookURLErrorMessage(err)})
 		return
 	}
 	for _, et := range req.EnabledEventTypes {
@@ -152,9 +157,13 @@ func (h *ProxyHandler) HandlePatchWebhookEndpoint(w http.ResponseWriter, r *http
 		http.Error(w, "Invalid body", http.StatusBadRequest)
 		return
 	}
-	if req.URL != nil && !strings.HasPrefix(*req.URL, "https://") && !strings.HasPrefix(*req.URL, "http://") {
-		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "url must be http(s)"})
-		return
+	// Sprint 03 §4 — same SSRF guard as POST. Skipping this on PATCH would
+	// let a customer create a clean URL then mutate it to an internal one.
+	if req.URL != nil {
+		if err := webhook.ValidateWebhookURL(*req.URL); err != nil {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": webhookURLErrorMessage(err)})
+			return
+		}
 	}
 	if req.EnabledEventTypes != nil {
 		for _, et := range *req.EnabledEventTypes {
@@ -213,8 +222,10 @@ func (h *ProxyHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{
-		"secret":  plain,
-		"message": "New secret minted — old secret is invalidated. Update your verifier before re-enabling.",
+		"secret": plain,
+		"message": "New secret minted — old secret is invalidated. Update your verifier with the new secret BEFORE the next delivery, " +
+			"or in-flight deliveries (and all future retries) will 401 at your receiver. Kernel signs every delivery with whatever " +
+			"secret is current at SIGN TIME, not at enqueue time — there is no grace window for the old secret.",
 	})
 }
 
@@ -339,6 +350,25 @@ func sealSecret(enc interface {
 	out = append(out, nonce...)
 	out = append(out, ct...)
 	return out, nil
+}
+
+// webhookURLErrorMessage maps the webhook URL validation errors to the
+// JSON body the customer sees on a 400. Distinct messages for SSRF vs.
+// bad-scheme vs. DNS-failure so the dashboard can highlight the right
+// fix without the customer having to guess.
+func webhookURLErrorMessage(err error) string {
+	switch {
+	case errors.Is(err, webhook.ErrURLPrivateAddr):
+		return "url resolves to a private or internal address (cloud metadata, loopback, RFC1918, link-local) — not allowed for outbound webhooks"
+	case errors.Is(err, webhook.ErrURLBadScheme):
+		return "url must use http or https"
+	case errors.Is(err, webhook.ErrURLMissingHost):
+		return "url must include a host"
+	case webhook.IsDNSLookupError(err):
+		return "url host could not be resolved (DNS lookup failed)"
+	default:
+		return "url validation failed"
+	}
 }
 
 // Ensure the auth import is referenced even if a future refactor drops the

@@ -228,6 +228,172 @@ func (s *Store) DeleteUser(customerID, userID string) error {
 	return err
 }
 
+// --- TOTP 2FA (Sprint 03 §3 / ADR-0008) -----------------------------------
+
+// TOTPState captures the 2FA-related columns for a user. Used by the login
+// flow to decide between "no 2FA needed", "2FA required, code missing",
+// "2FA required, code provided", and the grace-period branches.
+type TOTPState struct {
+	UserID            string
+	SecretEncrypted   []byte
+	Enabled           bool
+	EnrolledAt        *time.Time
+	RequiredAt        *time.Time
+}
+
+// GetTOTPState returns the 2FA state for a user. NULLs read as nil/false so
+// the caller doesn't need sql.Null* awareness.
+func (s *Store) GetTOTPState(userID string) (*TOTPState, error) {
+	var st TOTPState
+	st.UserID = userID
+	var sec []byte
+	var enrolled, required sql.NullTime
+	err := s.db.QueryRow(
+		`SELECT totp_secret_encrypted, totp_enabled, totp_enrolled_at, totp_required_at
+		 FROM users WHERE id = $1`,
+		userID,
+	).Scan(&sec, &st.Enabled, &enrolled, &required)
+	if err != nil {
+		return nil, err
+	}
+	st.SecretEncrypted = sec
+	if enrolled.Valid {
+		t := enrolled.Time
+		st.EnrolledAt = &t
+	}
+	if required.Valid {
+		t := required.Time
+		st.RequiredAt = &t
+	}
+	return &st, nil
+}
+
+// StoreTOTPSecret writes the AES-256-GCM-sealed secret onto the user row WITHOUT
+// flipping totp_enabled. Enabling requires the verify-first-code step
+// (HandleVerifyTOTP) — until then the user can re-run /enroll to mint a new
+// secret. Clears any prior consumed_at for backup codes (regenerate flow uses
+// a separate call).
+func (s *Store) StoreTOTPSecret(userID string, sealed []byte) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET totp_secret_encrypted = $1, totp_enabled = FALSE WHERE id = $2`,
+		sealed, userID,
+	)
+	return err
+}
+
+// EnableTOTP flips totp_enabled=true and stamps totp_enrolled_at. Called from
+// HandleVerifyTOTP after the user proves they own the device by submitting a
+// valid 6-digit code.
+func (s *Store) EnableTOTP(userID string) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET totp_enabled = TRUE, totp_enrolled_at = NOW() WHERE id = $1`,
+		userID,
+	)
+	return err
+}
+
+// DisableTOTP nukes the secret + flag + backup codes in one transaction.
+// Called from HandleDisableTOTP, gated on current TOTP + password upstream.
+func (s *Store) DisableTOTP(userID string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(
+		`UPDATE users SET totp_secret_encrypted = NULL, totp_enabled = FALSE,
+		   totp_enrolled_at = NULL WHERE id = $1`,
+		userID,
+	); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM user_backup_codes WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// SetGraceDeadlineIfMissing implements ADR-0008's "grace period starts on
+// FIRST LOGIN after deploy, not from account creation" rule: it's an
+// idempotent UPDATE that only sets the deadline when it's currently NULL.
+// Returns the resulting deadline (newly-set or pre-existing) so the caller
+// can compute "days remaining" for the X-Kernel-2FA-Grace-Remaining header.
+func (s *Store) SetGraceDeadlineIfMissing(userID string, deadline time.Time) (time.Time, error) {
+	var out time.Time
+	err := s.db.QueryRow(
+		`UPDATE users SET totp_required_at = COALESCE(totp_required_at, $1)
+		 WHERE id = $2 RETURNING totp_required_at`,
+		deadline, userID,
+	).Scan(&out)
+	return out, err
+}
+
+// ReplaceBackupCodes deletes any existing codes for a user and inserts a
+// fresh set in a single transaction. Used by both first-time enrollment and
+// the regenerate-backup-codes endpoint — the call site precomputes the bcrypt
+// hashes (the slow part) so the transaction stays short.
+func (s *Store) ReplaceBackupCodes(userID string, hashes [][]byte) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`DELETE FROM user_backup_codes WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	for _, h := range hashes {
+		if _, err := tx.Exec(
+			`INSERT INTO user_backup_codes (user_id, code_hash) VALUES ($1, $2)`,
+			userID, h,
+		); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// ListUnusedBackupHashes returns every still-unused backup code hash for a
+// user. The login flow walks them, bcrypt-comparing against the submitted
+// plaintext; a match triggers MarkBackupCodeUsed.
+func (s *Store) ListUnusedBackupHashes(userID string) ([][]byte, error) {
+	rows, err := s.db.Query(
+		`SELECT code_hash FROM user_backup_codes WHERE user_id = $1 AND used_at IS NULL`,
+		userID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := [][]byte{}
+	for rows.Next() {
+		var h []byte
+		if err := rows.Scan(&h); err != nil {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out, nil
+}
+
+// MarkBackupCodeUsed atomically flips used_at on a specific hash for a user.
+// Returns sql.ErrNoRows if the code was already consumed (race) so the
+// caller fails the login rather than treating the second use as success.
+func (s *Store) MarkBackupCodeUsed(userID string, codeHash []byte) error {
+	res, err := s.db.Exec(
+		`UPDATE user_backup_codes SET used_at = NOW()
+		 WHERE user_id = $1 AND code_hash = $2 AND used_at IS NULL`,
+		userID, codeHash,
+	)
+	if err != nil {
+		return err
+	}
+	n, _ := res.RowsAffected()
+	if n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
+}
+
 func (s *Store) RegisterPublicKey(customerID, keyID, pemData string) error {
 	_, err := s.db.Exec(
 		"UPDATE customers SET public_key_pem = $1, public_key_id = $2 WHERE id = $3",

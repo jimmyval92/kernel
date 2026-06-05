@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"os"
 	"strings"
 	"time"
 
@@ -234,13 +233,21 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 // HandleLogin authenticates a dashboard user and returns a JWT
 func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Email    string `json:"email"`
-		Password string `json:"password"`
-		OTP      string `json:"otp"`
+		Email      string `json:"email"`
+		Password   string `json:"password"`
+		TOTPCode   string `json:"totp_code"`
+		BackupCode string `json:"backup_code"`
+		// OTP is kept for back-compat with pre-Sprint-03 clients that still
+		// send the field; if present and totp_code is empty, treat OTP as the
+		// TOTP code. New clients should send totp_code.
+		OTP string `json:"otp"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid request", http.StatusBadRequest)
 		return
+	}
+	if req.TOTPCode == "" && req.OTP != "" {
+		req.TOTPCode = req.OTP
 	}
 
 	user, err := h.CustomerStore.GetUserByEmail(req.Email)
@@ -258,25 +265,84 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// 2FA check (disabled unless REQUIRE_2FA=true; proper TOTP implementation pending)
-	if os.Getenv("REQUIRE_2FA") == "true" {
-		if req.OTP == "" {
+	// Sprint 03 §3 / ADR-0008 — TOTP gate. Runs BEFORE JWT issuance so a
+	// password-only success never leaks a token. Three branches:
+	//
+	//   (a) user.totp_enabled=true and a code is supplied → verify; reject on
+	//       mismatch (401, code=2fa_invalid). Backup codes take the same
+	//       branch but trigger the `require_reenroll` flag so the FE forces
+	//       the user to set up a fresh TOTP on their replacement device.
+	//   (b) user.totp_enabled=true and no code → 401, code=2fa_required.
+	//       The FE prompts for the code and re-submits.
+	//   (c) user.totp_enabled=false → permitted IF the user is allowed to be
+	//       in the grace window. Computed below.
+	state, stateErr := h.CustomerStore.GetTOTPState(user.ID)
+	if stateErr != nil {
+		http.Error(w, "Failed to read 2FA state", http.StatusInternalServerError)
+		return
+	}
+	requireReenroll := false
+	if state.Enabled {
+		if req.TOTPCode == "" && req.BackupCode == "" {
 			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusOK)
-			json.NewEncoder(w).Encode(map[string]interface{}{
-				"2fa_required": true,
-				"message":      "2FA code required to complete authentication",
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{"code": "2fa_required", "error": "2FA code required"})
+			return
+		}
+		switch {
+		case req.TOTPCode != "":
+			plain, dErr := auth.DecryptSecret(h.SecretEnc, state.SecretEncrypted)
+			if dErr != nil || !auth.VerifyCode(plain, req.TOTPCode) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"code": "2fa_invalid", "error": "Invalid 2FA code"})
+				return
+			}
+		case req.BackupCode != "":
+			hashes, _ := h.CustomerStore.ListUnusedBackupHashes(user.ID)
+			matched := false
+			for _, hsh := range hashes {
+				if auth.CompareBackupCode(hsh, req.BackupCode) == nil {
+					if err := h.CustomerStore.MarkBackupCodeUsed(user.ID, hsh); err == nil {
+						matched = true
+						requireReenroll = true
+					}
+					break
+				}
+			}
+			if !matched {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusUnauthorized)
+				json.NewEncoder(w).Encode(map[string]string{"code": "2fa_invalid", "error": "Invalid backup code"})
+				return
+			}
+		}
+	}
+
+	// Grace-period enforcement for unenrolled admin/operator users. Set the
+	// deadline on FIRST LOGIN after deploy (not from account creation) so
+	// existing admins get the full 7-day window from the moment they first
+	// hit the new flow. ADR-0008 §"Why a 7-day grace period for existing users".
+	graceRemaining := -1 // -1 = not applicable (no grace surfaced to client)
+	if !state.Enabled && (user.Role == customer.RoleAdmin || user.Role == customer.RoleOperator) {
+		deadline, gErr := h.CustomerStore.SetGraceDeadlineIfMissing(user.ID, time.Now().UTC().Add(7*24*time.Hour))
+		if gErr != nil {
+			http.Error(w, "Failed to set grace deadline", http.StatusInternalServerError)
+			return
+		}
+		if time.Now().UTC().After(deadline) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			json.NewEncoder(w).Encode(map[string]string{
+				"code":  "2fa_enrollment_required",
+				"error": "2FA enrollment required — grace period elapsed",
 			})
 			return
 		}
-		// TODO: Replace with proper TOTP validation (per-user secret + time-based code)
-		expectedOTP := os.Getenv("OTP_OVERRIDE")
-		if expectedOTP == "" || req.OTP != expectedOTP {
-			w.Header().Set("Content-Type", "application/json")
-			w.WriteHeader(http.StatusUnauthorized)
-			json.NewEncoder(w).Encode(map[string]string{"error": "Invalid 2FA code"})
-			return
-		}
+		// Days remaining, ceiling so "0.4 days left" surfaces as 1 (not 0).
+		secs := int(time.Until(deadline).Seconds())
+		graceRemaining = (secs + 86399) / 86400
+		w.Header().Set("X-Kernel-2FA-Grace-Remaining", fmt.Sprintf("%d", graceRemaining))
 	}
 
 	cust, _ := h.CustomerStore.GetCustomer(user.CustomerID)
@@ -291,15 +357,22 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	resp := map[string]interface{}{
 		"token":       token,
 		"customer_id": user.CustomerID,
 		"email":       user.Email,
 		"name":        user.Name,
 		"role":        string(user.Role),
 		"company":     custName,
-	})
+	}
+	if requireReenroll {
+		resp["require_reenroll"] = true
+	}
+	if graceRemaining >= 0 {
+		resp["totp_grace_remaining_days"] = graceRemaining
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(resp)
 }
 
 // HandleAuthMe validates the JWT and returns current user profile.

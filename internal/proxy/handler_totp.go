@@ -27,12 +27,14 @@ import (
 // HandleEnrollTOTP mints a fresh TOTP secret + 10 backup codes for the
 // authenticated user. Returns:
 //
-//	{ secret, qr_svg, backup_codes[] }
+//	{ secret, provisioning_uri, qr_png_data_uri, backup_codes[] }
 //
-// `qr_svg` is a base64 PNG data URI for spec compatibility (ADR-0008 calls
-// the field that generically; see internal/auth/totp.go::QRDataURI). Backup
-// codes are displayed ONCE — the bcrypt hashes go to user_backup_codes, the
-// plaintext is in this response and never retrievable again.
+// `qr_png_data_uri` is a `data:image/png;base64,…` URI the FE drops into
+// `<img src="…">`. The previous spec draft called this field `qr_svg`; PSE
+// renamed it 2026-06-04 to match what we actually return (PNG, not SVG) —
+// see internal/auth/totp.go::QRDataURI. Backup codes are displayed ONCE —
+// the bcrypt hashes go to user_backup_codes, the plaintext is in this
+// response and never retrievable again.
 //
 // Refuses (409 Conflict) if the user already has totp_enabled=true. Disable
 // first via the disable endpoint if re-enrollment is wanted (regenerate
@@ -108,7 +110,7 @@ func (h *ProxyHandler) HandleEnrollTOTP(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]interface{}{
 		"secret":           secret.Plaintext,
 		"provisioning_uri": secret.ProvisioningURI,
-		"qr_svg":           qrURI, // PNG data URI; spec field name kept
+		"qr_png_data_uri": qrURI, // PSE 2026-06-04 rename — was qr_svg; we serve PNG, not SVG.
 		"backup_codes":     plain,
 		"message":          "Save the backup codes — they will NOT be shown again.",
 	})

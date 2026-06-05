@@ -129,8 +129,9 @@ func DecryptSecret(enc *crypto.SecretEncrypter, blob []byte) (string, error) {
 // dashboard drops it into `<img src="...">` and the user scans. We use PNG
 // (not pure SVG) because the QR libraries that emit SVG add ~1500 LOC of
 // rendering primitives; PNG via skip2/go-qrcode is one battle-tested call.
-// The FE response field is still named `qr_svg` for spec compatibility
-// (ADR-0008 calls it that generically) — see HandleEnrollTOTP.
+// The FE response field is `qr_png_data_uri` — PSE renamed it from the
+// spec's draft `qr_svg` on 2026-06-04 so the field name matches what we
+// actually return.
 func QRDataURI(provisioningURI string) (string, error) {
 	png, err := qrcode.Encode(provisioningURI, qrcode.Medium, 256)
 	if err != nil {

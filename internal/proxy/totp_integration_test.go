@@ -176,8 +176,8 @@ func TestTOTPEnrollFlow_HappyPath(t *testing.T) {
 	if len(codes) != 10 {
 		t.Errorf("backup_codes count=%d, want 10", len(codes))
 	}
-	if qr, _ := enroll["qr_svg"].(string); !strings.HasPrefix(qr, "data:image/png;base64,") {
-		t.Errorf("qr_svg should be a PNG data URI, got %q", qr[:20])
+	if qr, _ := enroll["qr_png_data_uri"].(string); !strings.HasPrefix(qr, "data:image/png;base64,") {
+		t.Errorf("qr_png_data_uri should be a PNG data URI, got %q", qr[:20])
 	}
 
 	// Verify with a real TOTP code computed from the returned secret.

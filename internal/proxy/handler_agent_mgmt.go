@@ -11,6 +11,7 @@ import (
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/plan"
 	"github.com/onkernel/kernel/internal/policy"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Request) {
@@ -167,6 +168,14 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 		})
 	}
 
+	// Sprint 03 §4 — emit agent.registered.
+	h.emitWebhook(r.Context(), customerID, webhook.EventAgentRegistered, map[string]interface{}{
+		"customer_id":    customerID,
+		"agent_id":       req.ID,
+		"agent_name":     req.Name,
+		"workspace_kind": workspaceKind,
+	})
+
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]interface{}{
 		"status":   "registered",
@@ -213,6 +222,14 @@ func (h *ProxyHandler) HandleAttachPolicy(w http.ResponseWriter, r *http.Request
 		CustomerID: claims.CustomerID,
 		Result:     fmt.Sprintf("Attached %d policies to agent", len(input.PolicyIDs)),
 		Tags:       []string{"config_change", "policy_attach"},
+	})
+
+	// Sprint 03 §4 — emit policy.attached.
+	h.emitWebhook(r.Context(), claims.CustomerID, webhook.EventPolicyAttached, map[string]interface{}{
+		"customer_id": claims.CustomerID,
+		"agent_id":    agentID,
+		"policy_ids":  input.PolicyIDs,
+		"attached_by": claims.Email,
 	})
 
 	w.WriteHeader(http.StatusOK)

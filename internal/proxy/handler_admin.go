@@ -19,6 +19,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/onkernel/kernel/internal/webhook"
+
 	"github.com/onkernel/kernel/internal/audit"
 )
 
@@ -118,6 +120,13 @@ func (h *ProxyHandler) HandleAdminActivate(w http.ResponseWriter, r *http.Reques
 		Tags:           []string{"admin", "activate"},
 	})
 	slog.Info("admin activated customer", "customer_id", customerID, "admin", admin)
+
+	// Sprint 03 §4 — emit customer.activated.
+	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerActivated, map[string]interface{}{
+		"customer_id":   customerID,
+		"activated_by":  admin,
+		"activated_at":  time.Now().UTC().Format(time.RFC3339),
+	})
 
 	// Admin activate is intentionally PURE — it ONLY flips active=true. No
 	// sandbox seeding, no data injection, no side effects beyond the flag

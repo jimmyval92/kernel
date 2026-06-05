@@ -118,6 +118,33 @@ func main() {
 	http.HandleFunc("/api/customers/keys", auth.AuthMiddleware(pHandler.HandleRegisterKey))
 	http.HandleFunc("/api/auth/login", pHandler.HandleLogin)
 	http.HandleFunc("/api/auth/me", pHandler.HandleAuthMe)
+
+	// Sprint 03 §4 — outbound webhooks. The dispatcher pattern matches
+	// /api/agents/ — one prefix handler routes by suffix because Go's
+	// http mux doesn't natively support path variables. Tenant ownership
+	// is enforced inside the handler (claims.CustomerID in every store query).
+	http.HandleFunc("/api/webhooks", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			pHandler.HandleCreateWebhookEndpoint(w, r)
+		default:
+			pHandler.HandleListWebhookEndpoints(w, r)
+		}
+	})
+	http.HandleFunc("/api/webhooks/", func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/deliveries"):
+			pHandler.HandleListWebhookDeliveries(w, r)
+		case strings.HasSuffix(r.URL.Path, "/rotate-secret"):
+			pHandler.HandleRotateWebhookSecret(w, r)
+		case r.Method == http.MethodPatch:
+			pHandler.HandlePatchWebhookEndpoint(w, r)
+		case r.Method == http.MethodDelete:
+			pHandler.HandleDeleteWebhookEndpoint(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	})
 	// Sprint 03 §3 / ADR-0008 — TOTP 2FA. requireJWT is called inside each
 	// handler so they can't accidentally be reached unauthenticated; main.go
 	// does NOT wrap them in AuthMiddleware here so a single requireJWT failure

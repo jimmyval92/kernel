@@ -18,6 +18,7 @@ import (
 	"github.com/onkernel/kernel/internal/policy"
 	"github.com/onkernel/kernel/internal/scanner"
 	"github.com/onkernel/kernel/internal/token"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 func (h *ProxyHandler) HandleCreateSession(w http.ResponseWriter, r *http.Request) {
@@ -370,6 +371,17 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 			ReasoningTrace:   reasoning,
 			Alternatives:     evaluatedAlts,
 			RegulatoryAnchor: policyAnchors,
+		})
+
+		// Sprint 03 §4 — emit hitl.requested.
+		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]interface{}{
+			"customer_id": agent.CustomerID,
+			"agent_id":    agent.ID,
+			"approval_id": pending.ID,
+			"action":      req.Action,
+			"amount":      amount,
+			"currency":    currency,
+			"chain_id":    chainID,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)

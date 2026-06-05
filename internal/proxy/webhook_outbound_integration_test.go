@@ -56,16 +56,31 @@ func setupWebhookEnv(t *testing.T) *envTest {
 		t.Fatal(err)
 	}
 	t.Setenv(crypto.IntegrationsKeyEnvVar, hex.EncodeToString(b))
-	// httptest.NewServer listens on 127.0.0.1:<random>. The SSRF guard
-	// blocks loopback by default — necessary in production but it would
-	// also block every test receiver. This env flag relaxes ONLY the
-	// loopback check; cloud-metadata / link-local / RFC1918 stay blocked.
-	t.Setenv(webhook.SSRFAllowLoopbackEnv, "1")
 	env := setupEnv(t)
 	if env.built.WebhookWorker != nil {
 		env.built.WebhookWorker.Stop()
 	}
+	// httptest.NewServer always listens on 127.0.0.1:<random>. The
+	// production SSRF guard blocks loopback by default — necessary in
+	// prod, but it would also block every test receiver. Inject the
+	// loopback-allowing validator into the handler so create+patch via
+	// HTTP works against the httptest receivers below; tests still drive
+	// the worker via testWorker() which injects the same validator into
+	// the worker's send-time pass. There is intentionally NO env-var
+	// or config switch — PSE review 2026-06-05.
+	env.built.Handler.WebhookURLValidator = webhook.LoopbackAllowingValidator
 	return env
+}
+
+// testWorker builds a webhook worker wired with LoopbackAllowingValidator
+// so the send-time SSRF re-check accepts the 127.0.0.1 httptest receivers.
+// Every test that creates its own worker must use this — calling
+// webhook.NewWorker(... nil) directly would inject DefaultValidator and
+// every httptest receiver would be marked failed_permanently_at as a
+// "loopback resolves to private address."
+func testWorker(env *envTest) *webhook.Worker {
+	return webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0,
+		webhook.LoopbackAllowingValidator)
 }
 
 // pythonReceiverExample is the canonical HMAC-verifier PSE asked for — a
@@ -253,7 +268,7 @@ func TestWebhookDelivery_HappyPath_HMACValidates(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventCustomerActivated, payload)
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	runWorkerUntil(t, env, w, func() bool { return rcv.Count() > 0 }, 5*time.Second)
 
 	got, _ := rcv.Last()
@@ -336,7 +351,7 @@ func TestWebhookDelivery_Retries_OnTransient5xx(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventAgentRegistered, map[string]string{"customer_id": customerID, "agent_id": "a-1"})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	runWorkerUntil(t, env, w, func() bool { return rcv.Count() >= 3 }, 5*time.Second)
 
 	deliveries, err := env.built.WebhookStore.ListDeliveriesForEndpoint(endpointID, customerID)
@@ -376,7 +391,7 @@ func TestWebhookDelivery_NoRetry_On4xx(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventPolicyAttached, map[string]string{"customer_id": customerID})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	runWorkerUntil(t, env, w, func() bool { return rcv.Count() >= 1 }, 5*time.Second)
 
 	// Give the loop a tick to attempt again if it incorrectly retries.
@@ -437,7 +452,7 @@ func TestWebhookDelivery_HitsAllCustomerEndpoints_NotOthers(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), custA,
 		webhook.EventCustomerRegistered, map[string]string{"customer_id": custA})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	runWorkerUntil(t, env, w,
 		func() bool { return rcvA1.Count() >= 1 && rcvA2.Count() >= 1 }, 5*time.Second)
 
@@ -634,9 +649,11 @@ func TestWebhookURL_RejectsAWSMetadataAndPrivateRanges(t *testing.T) {
 	env := setupWebhookEnv(t)
 	defer env.close()
 	env.requireSecretEnc(t)
-	// setupWebhookEnv relaxes loopback for httptest receivers. THIS test
-	// must run with the production-strict block list — so override back.
-	t.Setenv(webhook.SSRFAllowLoopbackEnv, "0")
+	// setupWebhookEnv injects LoopbackAllowingValidator so httptest
+	// receivers work; THIS test must exercise the production-strict
+	// validator (every loopback URL must 400 here). Swap back to
+	// DefaultValidator for the duration of this test.
+	env.built.Handler.WebhookURLValidator = webhook.DefaultValidator
 
 	customerID := "wh-ssrf-a"
 	env.seedCustomerWithAgent(t, customerID, plan.TierSandbox)
@@ -748,7 +765,7 @@ func TestWebhookDelivery_SSRF_DNSRebindingBlockedAtSendTime(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventCustomerActivated, map[string]string{"customer_id": customerID})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	// Loop processing until the row is terminal or timeout. The worker
 	// MUST mark it failed_permanently_at on the SSRF re-check, not send.
 	deadline := time.Now().Add(5 * time.Second)
@@ -819,7 +836,7 @@ func TestWebhookDelivery_RejectsReplayOldTimestamp(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventCustomerActivated, map[string]string{"customer_id": customerID})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	deadline := time.Now().Add(5 * time.Second)
 	var terminal bool
 	for time.Now().Before(deadline) && !terminal {
@@ -858,7 +875,7 @@ func TestWebhookDelivery_StopsAfter5AttemptsOnPersistent5xx(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventCustomerRegistered, map[string]string{"customer_id": customerID})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 	// Drive enough iterations that 5 attempts must have fired if they're
 	// going to. The runWorkerUntil helper resets last_attempt_at each tick
 	// so we don't have to actually wait through the backoff schedule.
@@ -917,7 +934,7 @@ func TestWebhookSecret_RotateMidFlight_UsesNewSecretOnRetry(t *testing.T) {
 	env.built.WebhookDispatcher.EmitEvent(context.Background(), customerID,
 		webhook.EventCustomerActivated, map[string]string{"customer_id": customerID})
 
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	w := testWorker(env)
 
 	// Drive the first attempt only.
 	runWorkerUntil(t, env, w, func() bool { return rcv.Count() >= 1 }, 5*time.Second)
@@ -1001,8 +1018,23 @@ func TestWebhookBackoff_HasJitterAcrossManyDeliveries(t *testing.T) {
 			webhook.EventCustomerRegistered, map[string]int{"i": i})
 	}
 
-	// Drain the first attempt for each.
-	w := webhook.NewWorker(env.built.WebhookStore, env.built.SecretEnc, 0)
+	// EmitEvent is async (spawns a goroutine inside Dispatcher.emit). Wait
+	// for the 50 rows to land in webhook_deliveries BEFORE driving the
+	// worker — otherwise the very first poll sees 0 pending and exits.
+	waitDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(waitDeadline) {
+		var enqueued int
+		_ = env.db.QueryRow(
+			`SELECT COUNT(*) FROM webhook_deliveries WHERE endpoint_id = $1`, endpointID,
+		).Scan(&enqueued)
+		if enqueued == 50 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Drain the first attempt for each row.
+	w := testWorker(env)
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		w.ProcessOneForTest(context.Background())

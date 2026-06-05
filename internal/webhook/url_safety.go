@@ -4,7 +4,7 @@ package webhook
 //
 // Two-pass defense:
 //
-//  1. Create / Patch time. The HTTP handler calls ValidateWebhookURL on the
+//  1. Create / Patch time. The HTTP handler calls Validator.Validate on the
 //     customer's URL. Parse → require http(s) → resolve the hostname →
 //     reject if ANY resolved A/AAAA is in the blocked address space. Returns
 //     400 to the customer immediately so a misconfigured URL never lands in
@@ -19,7 +19,7 @@ package webhook
 //     delivery `failed_permanently_at` with `"resolved to private address"`
 //     and never sends.
 //
-// The blocked address space matches PSE's spec:
+// The blocked address space:
 //
 //   IPv4: 0.0.0.0/8, 10.0.0.0/8, 127.0.0.0/8, 169.254.0.0/16,
 //         172.16.0.0/12, 192.168.0.0/16
@@ -33,23 +33,31 @@ package webhook
 // attack class — the things SSRF actually exploits — without breaking
 // peered-network deliveries. If we add more blocks later, the test file is
 // the contract.
+//
+// THREAT MODEL FOR THE VALIDATOR INTERFACE — read before adding a new
+// implementation:
+//
+//   The Validator interface exists so integration tests can target
+//   httptest.NewServer (which is always 127.0.0.1:<random>). We do NOT use
+//   an env-var escape hatch — "production never sets it" is a runbook
+//   promise, not a code guarantee. Wrong Cloud Run config, wrong Helm
+//   chart, sidecar attacker, etc., would all bypass the guard silently.
+//
+//   Instead: production wires DefaultValidator (strict). Tests pass
+//   LoopbackAllowingValidator into NewWorker() and into the
+//   ProxyHandler.WebhookURLValidator field. The relaxed validator is
+//   NEVER reached from a production code path — it's not in the production
+//   binary's call graph unless test code explicitly references it.
+//
+//   Adding a new Validator implementation is a security review item.
 
 import (
 	"context"
 	"errors"
 	"net"
 	"net/url"
-	"os"
 	"time"
 )
-
-// SSRFAllowLoopbackEnv is read at init time. Setting it to "1" relaxes the
-// loopback (127.0.0.0/8, ::1/128) blocks so integration tests can target
-// httptest.NewServer() — which by definition listens on 127.0.0.1:<random>.
-// Production never sets this. The cloud-metadata / link-local / RFC1918
-// blocks STAY active even with this flag, because httptest never lands at
-// those addresses; only loopback is the test-versus-prod tension here.
-const SSRFAllowLoopbackEnv = "KERNEL_WEBHOOK_SSRF_ALLOW_LOOPBACK_FOR_TESTS"
 
 // ErrURLPrivateAddr is what handlers return on a 400, and what the worker
 // stamps as the permanent-failure body. Stable string so tests can assert.
@@ -64,28 +72,53 @@ var ErrURLBadScheme = errors.New("webhook url must be http or https")
 // body explains the actual problem.
 var ErrURLMissingHost = errors.New("webhook url has no host")
 
-// ValidateWebhookURL is the create-time / patch-time check. Resolves the
-// host once and rejects if any returned address is in the blocklist. The
-// resolver is the package-default (net.DefaultResolver) so it honors the
-// host's `/etc/resolv.conf` + system search domains, which is what the
-// worker uses too — keeping pass-1 and pass-2 consistent.
-func ValidateWebhookURL(rawURL string) error {
-	return validateWebhookURLWith(context.Background(), net.DefaultResolver, rawURL)
+// URLValidator gates outbound webhook URLs at create / patch / send time.
+// Production code paths MUST use DefaultValidator (or accept any validator
+// via constructor injection but always pass DefaultValidator in production
+// wiring). Tests inject LoopbackAllowingValidator to target httptest
+// receivers; the loopback-allowing implementation is NEVER reached from a
+// production code path because production wiring never passes it.
+//
+// The interface takes a context so the worker's send-time pass can honor
+// shutdown signals without leaking DNS lookups.
+type URLValidator interface {
+	Validate(ctx context.Context, rawURL string) error
 }
 
-// ValidateWebhookURLAtSendTime is the worker's pass-2 check. Same logic as
-// ValidateWebhookURL but takes a context so the worker can time the lookup
-// (and surfaces ctx cancellation cleanly on shutdown). Named differently
-// from the handler entry point so a future audit can grep both call sites
-// independently.
-func ValidateWebhookURLAtSendTime(ctx context.Context, rawURL string) error {
-	return validateWebhookURLWith(ctx, net.DefaultResolver, rawURL)
+// DefaultValidator is the production validator: blocks ALL the address
+// ranges in the doc block at the top of this file. This is the value
+// production wiring passes (or nil, which defaults to this).
+var DefaultValidator URLValidator = strictValidator{}
+
+// LoopbackAllowingValidator is the TEST-ONLY validator. Allows 127.0.0.0/8
+// and ::1/128 so integration tests can target httptest.NewServer (which is
+// always loopback). Cloud-metadata / link-local / RFC1918 stay blocked —
+// because httptest never lands there, and the assert "the SSRF guard is
+// still doing its job" must hold even in tests.
+//
+// This package-level var exists ONLY for tests to reference. Search
+// `grep -r LoopbackAllowingValidator` for every test injection point.
+// Adding a new use site outside test files is a security review item.
+var LoopbackAllowingValidator URLValidator = loopbackAllowingValidator{}
+
+type strictValidator struct{}
+
+func (strictValidator) Validate(ctx context.Context, rawURL string) error {
+	return validateURL(ctx, net.DefaultResolver, rawURL, false /*allowLoopback*/)
 }
 
-// validateWebhookURLWith is the testable core — tests pass a custom resolver
-// to inject "this hostname resolves to 169.254.169.254" without monkey-
-// patching the global DNS.
-func validateWebhookURLWith(ctx context.Context, resolver *net.Resolver, rawURL string) error {
+type loopbackAllowingValidator struct{}
+
+func (loopbackAllowingValidator) Validate(ctx context.Context, rawURL string) error {
+	return validateURL(ctx, net.DefaultResolver, rawURL, true /*allowLoopback*/)
+}
+
+// validateURL is the testable core. allowLoopback is a constructor-time
+// configuration of the chosen Validator implementation, NOT a runtime
+// switch — production validators always pass false; tests use the
+// LoopbackAllowingValidator that hard-codes true. This keeps the relaxed
+// code path out of the production call graph.
+func validateURL(ctx context.Context, resolver *net.Resolver, rawURL string, allowLoopback bool) error {
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return ErrURLBadScheme
@@ -106,7 +139,7 @@ func validateWebhookURLWith(ctx context.Context, resolver *net.Resolver, rawURL 
 	// If the host literal IS an IP, LookupIPAddr returns just that — skip
 	// the resolver round-trip but still run it through the blocklist.
 	if ip := net.ParseIP(host); ip != nil {
-		if isBlockedIP(ip) {
+		if isBlockedIP(ip, allowLoopback) {
 			return ErrURLPrivateAddr
 		}
 		return nil
@@ -124,7 +157,7 @@ func validateWebhookURLWith(ctx context.Context, resolver *net.Resolver, rawURL 
 		return &dnsLookupError{Host: host, Wrapped: errors.New("no addresses returned")}
 	}
 	for _, addr := range addrs {
-		if isBlockedIP(addr.IP) {
+		if isBlockedIP(addr.IP, allowLoopback) {
 			return ErrURLPrivateAddr
 		}
 	}
@@ -157,16 +190,16 @@ func IsDNSLookupError(err error) bool {
 // at the top of the file; keep them in sync if either changes.
 var (
 	blockedV4Nets = mustParseCIDRs([]string{
-		"0.0.0.0/8",       // current network / wildcard
-		"10.0.0.0/8",      // RFC1918 private
-		"127.0.0.0/8",     // loopback
-		"169.254.0.0/16",  // link-local (AWS metadata, GCP metadata, etc.)
-		"172.16.0.0/12",   // RFC1918 private
-		"192.168.0.0/16",  // RFC1918 private
+		"0.0.0.0/8",      // current network / wildcard
+		"10.0.0.0/8",     // RFC1918 private
+		"127.0.0.0/8",    // loopback — allowLoopback=true skips this single bucket
+		"169.254.0.0/16", // link-local (AWS metadata, GCP metadata, etc.)
+		"172.16.0.0/12",  // RFC1918 private
+		"192.168.0.0/16", // RFC1918 private
 	})
 	blockedV6Nets = mustParseCIDRs([]string{
-		"::1/128",  // loopback
-		"fc00::/7", // unique local
+		"::1/128",   // loopback — allowLoopback=true skips this single bucket
+		"fc00::/7",  // unique local
 		"fe80::/10", // link-local
 	})
 )
@@ -175,11 +208,16 @@ var (
 // IPv4-mapped IPv6 forms (`::ffff:169.254.169.254` must be blocked too —
 // some Go resolvers return mapped addresses for AAAA queries on dual-stack
 // hosts). net.IP.To4 normalizes that for us.
-func isBlockedIP(ip net.IP) bool {
+//
+// allowLoopback is a CONSTRUCTOR-TIME setting on the chosen Validator
+// implementation. It is NOT read from an env-var, an HTTP header, or any
+// other runtime side channel — the only way to reach allowLoopback=true is
+// for caller code to pass LoopbackAllowingValidator, which production
+// wiring never does.
+func isBlockedIP(ip net.IP, allowLoopback bool) bool {
 	if ip == nil {
 		return true // can't classify → fail closed
 	}
-	allowLoopback := os.Getenv(SSRFAllowLoopbackEnv) == "1"
 	if v4 := ip.To4(); v4 != nil {
 		for _, n := range blockedV4Nets {
 			if n.Contains(v4) {
@@ -213,4 +251,3 @@ func mustParseCIDRs(in []string) []*net.IPNet {
 	}
 	return out
 }
-

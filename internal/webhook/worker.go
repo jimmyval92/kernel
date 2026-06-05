@@ -35,22 +35,39 @@ var (
 type Worker struct {
 	store     *PgStore
 	enc       *crypto.SecretEncrypter
+	validator URLValidator
 	client    *http.Client
 	poll      time.Duration
 	stop      chan struct{}
 	stopped   chan struct{}
 }
 
-// NewWorker builds the worker. encrypter is required (used to decrypt the
-// per-endpoint secret at sign time); nil panics rather than silently
-// disabling signing. pollInterval ≤ 0 falls back to 250ms.
-func NewWorker(store *PgStore, encrypter *crypto.SecretEncrypter, pollInterval time.Duration) *Worker {
+// NewWorker builds the worker.
+//
+// encrypter is required (used to decrypt the per-endpoint secret at sign
+// time); nil panics rather than silently disabling signing.
+//
+// pollInterval ≤ 0 falls back to 250ms.
+//
+// validator is the send-time SSRF guard (pass 2 — see url_safety.go).
+// Production callers pass DefaultValidator (or nil, which defaults to
+// DefaultValidator). The ONLY caller that should pass anything else is
+// integration test code which uses LoopbackAllowingValidator to target
+// httptest.NewServer — and that path is never reachable from a production
+// binary. This is the constructor-injection replacement for the previous
+// env-var escape hatch; see the threat model block at the top of
+// url_safety.go for rationale.
+func NewWorker(store *PgStore, encrypter *crypto.SecretEncrypter, pollInterval time.Duration, validator URLValidator) *Worker {
 	if pollInterval <= 0 {
 		pollInterval = 250 * time.Millisecond
 	}
+	if validator == nil {
+		validator = DefaultValidator
+	}
 	return &Worker{
-		store: store,
-		enc:   encrypter,
+		store:     store,
+		enc:       encrypter,
+		validator: validator,
 		client: &http.Client{
 			// 30s total budget per spec; the inner Transport.DialContext
 			// uses a 5s connect cap to keep an unresponsive customer URL
@@ -174,14 +191,16 @@ func (w *Worker) endpointForDelivery(endpointID string) (*Endpoint, error) {
 // pattern). The Python receiver doc example in webhook_outbound_
 // integration_test.go demonstrates the tolerance check.
 //
-// SSRF / DNS REBINDING — ValidateWebhookURLAtSendTime re-resolves the host
-// every attempt. A customer registering innocent-public-host.example
-// (clean public A record at create time), then flipping its A record to
+// SSRF / DNS REBINDING — w.validator.Validate re-resolves the host every
+// attempt. A customer registering innocent-public-host.example (clean
+// public A record at create time), then flipping its A record to
 // 169.254.169.254 before the first attempt, gets `failed_permanently_at`
 // stamped with "resolved to private address" here, not metadata leaked.
+// The validator is constructor-injected (DefaultValidator in prod;
+// LoopbackAllowingValidator in tests) — no env-var, no runtime toggle.
 func (w *Worker) deliver(ctx context.Context, ep Endpoint, d Delivery) {
 	now := time.Now().UTC()
-	if err := ValidateWebhookURLAtSendTime(ctx, ep.URL); err != nil {
+	if err := w.validator.Validate(ctx, ep.URL); err != nil {
 		// Treat ANY pass-2 SSRF rejection as permanent — the URL has been
 		// quarantined; we don't want to retry it. A transient DNS lookup
 		// failure (no IPs returned at all) is also permanent here rather

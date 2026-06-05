@@ -57,11 +57,14 @@ func (h *ProxyHandler) HandleCreateWebhookEndpoint(w http.ResponseWriter, r *htt
 		http.Error(w, "url is required", http.StatusBadRequest)
 		return
 	}
-	// Sprint 03 §4 — SSRF guard. Reject http(s)-only and any URL whose host
+	// Sprint 03 §4 — SSRF guard. Reject non-http(s) and any URL whose host
 	// resolves to a private/loopback/link-local address (cloud metadata
-	// endpoints are the canonical abuse). Worker also re-resolves at send
-	// time to defeat DNS rebinding — see internal/webhook/url_safety.go.
-	if err := webhook.ValidateWebhookURL(req.URL); err != nil {
+	// endpoints are the canonical abuse). The injected validator is
+	// DefaultValidator in production and LoopbackAllowingValidator under
+	// integration tests; there is intentionally no env-var that toggles
+	// this. Worker has its own copy for send-time DNS-rebinding defense —
+	// see internal/webhook/url_safety.go's threat-model block.
+	if err := h.webhookURLValidator().Validate(r.Context(), req.URL); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": webhookURLErrorMessage(err)})
 		return
 	}
@@ -160,7 +163,7 @@ func (h *ProxyHandler) HandlePatchWebhookEndpoint(w http.ResponseWriter, r *http
 	// Sprint 03 §4 — same SSRF guard as POST. Skipping this on PATCH would
 	// let a customer create a clean URL then mutate it to an internal one.
 	if req.URL != nil {
-		if err := webhook.ValidateWebhookURL(*req.URL); err != nil {
+		if err := h.webhookURLValidator().Validate(r.Context(), *req.URL); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": webhookURLErrorMessage(err)})
 			return
 		}
@@ -350,6 +353,22 @@ func sealSecret(enc interface {
 	out = append(out, nonce...)
 	out = append(out, ct...)
 	return out, nil
+}
+
+// webhookURLValidator returns the injected validator, falling back to
+// DefaultValidator (strict — production semantics). Production wiring in
+// builder.go leaves the field nil because the default is correct;
+// integration tests mutate it to LoopbackAllowingValidator.
+//
+// The only way to reach LoopbackAllowingValidator is for caller code to
+// explicitly assign it — production binaries never do. PSE's review item
+// from 2026-06-05: "an env-var that disables a security control in
+// production is the wrong abstraction." See url_safety.go.
+func (h *ProxyHandler) webhookURLValidator() webhook.URLValidator {
+	if h == nil || h.WebhookURLValidator == nil {
+		return webhook.DefaultValidator
+	}
+	return h.WebhookURLValidator
 }
 
 // webhookURLErrorMessage maps the webhook URL validation errors to the

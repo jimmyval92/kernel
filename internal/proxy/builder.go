@@ -196,9 +196,14 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	webhookDispatcher := webhook.NewDispatcher(webhookStore)
 	handler.WebhookStore = webhookStore
 	handler.WebhookDispatcher = webhookDispatcher
+	// Production wiring: leave Handler.WebhookURLValidator nil so
+	// webhookURLValidator() falls back to DefaultValidator (strict). Pass
+	// nil to NewWorker for the same default. The relaxed validator is
+	// reachable ONLY from test code that explicitly assigns it — there is
+	// no env-var or config switch. PSE review 2026-06-05.
 	var webhookWorker *webhook.Worker
 	if !opts.SkipWebhookWorker {
-		webhookWorker = webhook.NewWorker(webhookStore, secretEnc, 0)
+		webhookWorker = webhook.NewWorker(webhookStore, secretEnc, 0, nil)
 		webhookWorker.Start(context.Background())
 	}
 

@@ -118,6 +118,14 @@ func main() {
 	http.HandleFunc("/api/customers/keys", auth.AuthMiddleware(pHandler.HandleRegisterKey))
 	http.HandleFunc("/api/auth/login", pHandler.HandleLogin)
 	http.HandleFunc("/api/auth/me", pHandler.HandleAuthMe)
+	// Sprint 03 §3 / ADR-0008 — TOTP 2FA. requireJWT is called inside each
+	// handler so they can't accidentally be reached unauthenticated; main.go
+	// does NOT wrap them in AuthMiddleware here so a single requireJWT failure
+	// returns a uniform { code: "..." } body the FE matches on.
+	http.HandleFunc("/api/auth/2fa/enroll", pHandler.HandleEnrollTOTP)
+	http.HandleFunc("/api/auth/2fa/verify", pHandler.HandleVerifyTOTP)
+	http.HandleFunc("/api/auth/2fa/disable", pHandler.HandleDisableTOTP)
+	http.HandleFunc("/api/auth/2fa/regenerate-backup-codes", pHandler.HandleRegenerateBackupCodes)
 
 	// Playground (public, IP-rate-limited)
 	playgroundRateLimit := func(next http.HandlerFunc) http.HandlerFunc {

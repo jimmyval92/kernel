@@ -94,6 +94,13 @@ type Built struct {
 	// trigger sites never have to nil-check before firing.
 	EmailDispatcher email.Dispatcher
 	EmailLogStore   email.EmailLog
+
+	// Sprint 03 §5 — per-user notification preferences. Exposed on
+	// Built so integration tests can write prefs directly without
+	// going through the HTTP endpoint when the test only cares about
+	// the resolver behaviour.
+	NotifPrefStore notification.PreferenceStore
+	NotifPrefs     *notification.PreferenceResolver
 }
 
 // BuildProxyHandler assembles every store, the policy engine, the circuit
@@ -174,6 +181,15 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 		slog.Warn("POSTMARK_SERVER_TOKEN unset; email dispatcher will skip all sends (rows still recorded in email_log)")
 	}
 	handler.EmailDispatcher = emailDispatcher
+
+	// Sprint 03 §5 — wire the notification preferences store + resolver.
+	// Always constructed (the store is cheap; just wraps *sql.DB), so
+	// every dispatch path can consult the resolver without nil-checking.
+	// A nil store would mean ShouldSend defaults to "send" — fine in
+	// development but obscures bugs where the store wiring drifted.
+	notifPrefStore := notification.NewPgPreferenceStore(db)
+	handler.NotifPrefStore = notifPrefStore
+	handler.NotifPrefs = notification.NewPreferenceResolver(notifPrefStore)
 
 	// W1.9 — wire the Slack integration plumbing. IntegrationStore is always
 	// constructed (cheap, just wraps *sql.DB). The Slack-specific pieces are
@@ -266,6 +282,8 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 		WebhookWorker:     webhookWorker,
 		EmailDispatcher:   emailDispatcher,
 		EmailLogStore:     emailLogStore,
+		NotifPrefStore:    notifPrefStore,
+		NotifPrefs:        handler.NotifPrefs,
 	}
 
 	if opts.EnablePlayground {

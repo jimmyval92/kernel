@@ -31,6 +31,7 @@ import (
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/integration"
 	"github.com/onkernel/kernel/internal/integration/slack"
+	"github.com/onkernel/kernel/internal/notification"
 )
 
 // dispatchRequireHumanNotifications fans out approval-needed notifications
@@ -59,18 +60,35 @@ func (h *ProxyHandler) dispatchRequireHumanNotifications(
 		agent = &identity.Agent{ID: pending.AgentID, Name: "unknown-agent"}
 	}
 
+	// Sprint 03 §5 — gate each customer-broadcast channel by a customer-
+	// aggregated check. The Slack channel is one message per customer, not
+	// per user, so the right semantic is "send if at least one admin still
+	// wants it"; the legacy webhook is the same shape. Tamper-detected is
+	// unmuteable via the resolver's hardcoded floor.
+	adminIDs := h.adminIDsForCustomer(customerID)
+	wantSlack := h.NotifPrefs.AnyAdminEnabled(ctx, adminIDs, notification.EventHITLPending, notification.ChannelSlack)
+	wantWebhook := h.NotifPrefs.AnyAdminEnabled(ctx, adminIDs, notification.EventHITLPending, notification.ChannelWebhook)
+
 	// Legacy webhook + legacy slack-incoming-webhook (unchanged shapes).
 	// Existing NotifService methods take their own non-context timeouts.
-	if cust.WebhookURL != "" {
-		go func() { h.NotifService.NotifyHITL(cust.WebhookURL, cust.WebhookSecret, pending) }()
+	if cust.WebhookURL != "" && wantWebhook {
+		go func() { _ = h.NotifService.NotifyHITL(cust.WebhookURL, cust.WebhookSecret, pending) }()
+	} else if cust.WebhookURL != "" {
+		slog.Info("legacy webhook suppressed by user prefs", "customer", customerID, "event", "hitl_pending")
 	}
-	if cust.SlackWebhookURL != "" {
-		go func() { h.NotifService.NotifySlack(cust.SlackWebhookURL, pending) }()
+	if cust.SlackWebhookURL != "" && wantSlack {
+		go func() { _ = h.NotifService.NotifySlack(cust.SlackWebhookURL, pending) }()
+	} else if cust.SlackWebhookURL != "" {
+		slog.Info("legacy slack webhook suppressed by user prefs", "customer", customerID, "event", "hitl_pending")
 	}
 
 	// NEW: Block Kit dispatch via OAuth-installed Slack integration. Bail
 	// silently if the customer hasn't connected one — that's the standard
 	// disabled state, not an error.
+	if !wantSlack {
+		slog.Info("slack block kit suppressed by user prefs", "customer", customerID, "event", "hitl_pending")
+		return
+	}
 	if h.IntegrationStore == nil || h.SecretEnc == nil {
 		return // Slack plumbing not configured on this deploy
 	}
@@ -81,6 +99,24 @@ func (h *ProxyHandler) dispatchRequireHumanNotifications(
 		return
 	}
 	go h.dispatchSlackBlockKit(ctx, cust, agent, integ, pending)
+}
+
+// adminIDsForCustomer is a small helper for the customer-aggregated pref
+// checks. Returns just the user IDs (not full User structs) because the
+// resolver only needs IDs; the email recipient list is built separately
+// in handler_email_dispatch.go.
+func (h *ProxyHandler) adminIDsForCustomer(customerID string) []string {
+	admins, err := h.CustomerStore.ListActiveAdmins(customerID)
+	if err != nil || len(admins) == 0 {
+		// AnyAdminEnabled treats empty-list as "send" (no admins =
+		// edge case, not a silence signal). Returning nil is the same.
+		return nil
+	}
+	ids := make([]string, 0, len(admins))
+	for _, a := range admins {
+		ids = append(ids, a.ID)
+	}
+	return ids
 }
 
 // dispatchSlackBlockKit decrypts the bot token and posts the Block Kit

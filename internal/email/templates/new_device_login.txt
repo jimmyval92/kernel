@@ -1,0 +1,11 @@
+Kernel — login from a new device
+
+We saw a successful login to your Kernel account from a device or location we
+haven't seen before. If this was you, no action is needed. If you don't
+recognise this, reset your password immediately.
+
+When:       {{.When}}
+IP address: {{.IPAddr}}
+Browser:    {{.UserAgent}}
+
+— Kernel Security

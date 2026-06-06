@@ -131,6 +131,12 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			Rationale:        &approveRationale,
 		})
 
+		// Sprint 03 §2 / ADR-0007 — notify the customer's admin team that the
+		// approval was resolved. See handler_email_dispatch.go for the
+		// "original requester" interpretation: agents have no email, so we
+		// land on the customer's admins (the humans accountable).
+		h.emailHITLResolved(r.Context(), req.CustomerID, req.ID, "approved", "")
+
 		// Sprint 03 §4 — emit hitl.resolved (approved).
 		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]interface{}{
 			"customer_id": req.CustomerID,
@@ -164,6 +170,10 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
 			Rationale:        &rejectRationale,
 		})
+
+		// Sprint 03 §2 / ADR-0007 — notify the customer's admin team of the
+		// rejection (with the reason).
+		h.emailHITLResolved(r.Context(), req.CustomerID, req.ID, "rejected", input.Reason)
 
 		// Sprint 03 §4 — emit hitl.resolved (rejected).
 		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]interface{}{

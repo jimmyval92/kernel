@@ -1,0 +1,15 @@
+Kernel — human approval needed
+
+A Kernel-governed agent is requesting a decision from a human reviewer.
+
+Approval ID:    {{.ApprovalID}}
+Customer:       {{.CustomerID}}
+Control:        {{.ControlID}}{{if .Layer}} ({{.Layer}}){{end}}
+{{- if .MatchedHint}}
+Matched:        {{.MatchedHint}}
+{{- end}}
+
+Review and resolve in the dashboard:
+{{.DashboardURL}}
+
+— Kernel

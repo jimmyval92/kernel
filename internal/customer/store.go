@@ -223,6 +223,111 @@ func (s *Store) ListUsers(customerID string) ([]User, error) {
 	return users, nil
 }
 
+// ListAdminEmails returns the email addresses of every active admin user
+// (role='admin', status='active') for a customer. Used by the email
+// dispatcher to fan out HITL + tamper-detected alerts to the people
+// authorised to act on them. Returns an empty slice (never nil) so the
+// caller can range over the result without a nil check.
+func (s *Store) ListAdminEmails(customerID string) ([]string, error) {
+	if customerID == "" {
+		return []string{}, nil
+	}
+	rows, err := s.db.Query(
+		"SELECT email FROM users WHERE customer_id = $1 AND role = $2 AND status = 'active'",
+		customerID, string(RoleAdmin),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var e string
+		if rows.Scan(&e) == nil && e != "" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+// SetVerificationToken stores the SHA-256 hash of a freshly-generated 32-byte
+// hex verification token on the user row, with its expiry. Per PSE 2026-06-04:
+// store the HASH (not bcrypt — a fast hash is correct for a high-entropy
+// random token; bcrypt's slow-by-design property only defends low-entropy
+// secrets), with 24h expiry, and a separate consumed_at column the FE flips
+// on successful confirm. Overwriting an existing token (re-send / re-register)
+// invalidates the old one and clears consumed_at — only the most recent
+// token is ever valid.
+func (s *Store) SetVerificationToken(userID string, tokenHash []byte, expiresAt time.Time) error {
+	_, err := s.db.Exec(
+		`UPDATE users SET verify_token_hash = $1, verify_token_expires_at = $2, verify_token_consumed_at = NULL WHERE id = $3`,
+		tokenHash, expiresAt, userID,
+	)
+	return err
+}
+
+// PasswordResetRateLimit captures the two windows HandleForgotPassword
+// enforces per email address (PSE 2026-06-04): an hourly count (max 3) and
+// a cool-down between consecutive requests (min 60s). The table itself is
+// the ledger — no separate counter store.
+type PasswordResetRateLimit struct {
+	HourlyCount      int // rows created in last 1h for this email
+	SecondsSinceLast int // -1 if no prior row
+}
+
+// CheckPasswordResetRate returns both rate-limit signals in one round-trip.
+// Caller refuses the new request when HourlyCount >= 3 OR
+// (0 <= SecondsSinceLast < 60).
+func (s *Store) CheckPasswordResetRate(email string) (PasswordResetRateLimit, error) {
+	rl := PasswordResetRateLimit{SecondsSinceLast: -1}
+	err := s.db.QueryRow(
+		`SELECT
+		   COUNT(*) FILTER (WHERE created_at > NOW() - INTERVAL '1 hour'),
+		   COALESCE(EXTRACT(EPOCH FROM (NOW() - MAX(created_at)))::int, -1)
+		 FROM password_reset_tokens
+		 WHERE email = $1`,
+		email,
+	).Scan(&rl.HourlyCount, &rl.SecondsSinceLast)
+	return rl, err
+}
+
+// InsertPasswordResetToken persists a SHA-256-hashed reset token tied to a
+// user + the email it was requested for. The plaintext token (32-byte hex)
+// is sent in the email; we never store it — an attacker with read access to
+// the table cannot forge a reset URL. Expiry = now + 1h per PSE 2026-06-04
+// (shorter than verification because the reset endpoint is more sensitive).
+func (s *Store) InsertPasswordResetToken(tokenHash []byte, userID, email string, expiresAt time.Time) error {
+	_, err := s.db.Exec(
+		`INSERT INTO password_reset_tokens (token_hash, user_id, email, expires_at)
+		 VALUES ($1, $2, $3, $4) ON CONFLICT (token_hash) DO NOTHING`,
+		tokenHash, userID, email, expiresAt,
+	)
+	return err
+}
+
+// ListAllAdminEmails returns every active admin email across ALL customers.
+// Used by SendTamperDetected when verify_chain.go runs as the periodic-job
+// runner and needs to alert every admin in the system (per spec §2). For a
+// single-customer alert path, use ListAdminEmails(customerID) instead.
+func (s *Store) ListAllAdminEmails() ([]string, error) {
+	rows, err := s.db.Query(
+		"SELECT email FROM users WHERE role = $1 AND status = 'active'",
+		string(RoleAdmin),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []string{}
+	for rows.Next() {
+		var e string
+		if rows.Scan(&e) == nil && e != "" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func (s *Store) DeleteUser(customerID, userID string) error {
 	_, err := s.db.Exec("DELETE FROM users WHERE customer_id = $1 AND id = $2", customerID, userID)
 	return err

@@ -1,0 +1,11 @@
+Welcome to Kernel — verify your email
+
+Click the link below to confirm this email address and finish setting up your
+Kernel account.
+
+{{.VerifyURL}}
+
+This link expires in 24 hours. If you didn't sign up for Kernel, you can
+ignore this email.
+
+— The Kernel team

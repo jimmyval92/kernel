@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 
 	"github.com/onkernel/kernel/internal/approval"
 	"github.com/onkernel/kernel/internal/audit"
@@ -13,6 +14,7 @@ import (
 	"github.com/onkernel/kernel/internal/control"
 	"github.com/onkernel/kernel/internal/crypto"
 	"github.com/onkernel/kernel/internal/customer"
+	"github.com/onkernel/kernel/internal/email"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/integration"
 	"github.com/onkernel/kernel/internal/integration/slack"
@@ -43,6 +45,12 @@ type BuildOpts struct {
 	// Sprint 03 §4 — tests that drive the worker manually (processOne)
 	// set this true; production wants the polling ticker on.
 	SkipWebhookWorker bool
+
+	// EmailDispatcher overrides the default email dispatcher selection
+	// (Postmark when POSTMARK_SERVER_TOKEN is set, LogDispatcher otherwise).
+	// Tests inject a stub here to assert "Send was called with X" without
+	// hitting the network. nil → use default selection.
+	EmailDispatcher email.Dispatcher
 }
 
 // Built bundles the proxy handler plus the underlying stores. main.go consumes
@@ -80,6 +88,12 @@ type Built struct {
 	WebhookStore      *webhook.PgStore
 	WebhookDispatcher *webhook.Dispatcher
 	WebhookWorker     *webhook.Worker
+
+	// Sprint 03 §2 / ADR-0007 — transactional email dispatcher. Always non-nil
+	// (falls back to LogDispatcher if POSTMARK_SERVER_TOKEN is unset) so
+	// trigger sites never have to nil-check before firing.
+	EmailDispatcher email.Dispatcher
+	EmailLogStore   email.EmailLog
 }
 
 // BuildProxyHandler assembles every store, the policy engine, the circuit
@@ -140,6 +154,26 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	})
 
 	handler := NewProxyHandler(engine, agentStore, tokenStore, vCfg.Targets, circuitManager, approvalStore, sessionStore, controlStore, planManager, customerStore, notifService, policyStore, auditStore)
+
+	// Sprint 03 §2 / ADR-0007 — wire the email dispatcher. Tests inject a stub
+	// via opts.EmailDispatcher; otherwise we pick Postmark (when the token
+	// is set) or fall back to LogDispatcher. Either way every send writes to
+	// email_log so deliverability stays auditable.
+	emailLogStore := email.NewPgLogStore(db)
+	var emailDispatcher email.Dispatcher
+	if opts.EmailDispatcher != nil {
+		emailDispatcher = opts.EmailDispatcher
+	} else if token := os.Getenv("POSTMARK_SERVER_TOKEN"); token != "" {
+		dashURL := os.Getenv("DASHBOARD_URL")
+		if dashURL == "" {
+			dashURL = "https://app.onkernel.ai"
+		}
+		emailDispatcher = email.NewPostmarkDispatcher(email.NewPostmarkClient(token), emailLogStore, dashURL)
+	} else {
+		emailDispatcher = email.NewLogDispatcher(emailLogStore)
+		slog.Warn("POSTMARK_SERVER_TOKEN unset; email dispatcher will skip all sends (rows still recorded in email_log)")
+	}
+	handler.EmailDispatcher = emailDispatcher
 
 	// W1.9 — wire the Slack integration plumbing. IntegrationStore is always
 	// constructed (cheap, just wraps *sql.DB). The Slack-specific pieces are
@@ -227,9 +261,11 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 		SlackDispatcher:  slackDispatcher,
 		SecretEnc:        secretEnc,
 		AuditSigner:      auditSigner,
-		WebhookStore:     webhookStore,
+		WebhookStore:      webhookStore,
 		WebhookDispatcher: webhookDispatcher,
-		WebhookWorker:    webhookWorker,
+		WebhookWorker:     webhookWorker,
+		EmailDispatcher:   emailDispatcher,
+		EmailLogStore:     emailLogStore,
 	}
 
 	if opts.EnablePlayground {

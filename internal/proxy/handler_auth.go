@@ -391,15 +391,45 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		custName = cust.Name
 	}
 
-	// TODO(sprint-03 §2 / ADR-0007): wire SendNewDeviceLogin here after §3 TOTP
-	// merges. The dispatcher method, template, and integration tests already
-	// ship in this PR; the WIRE depends on per-user state that's coupled to
-	// the OTP_OVERRIDE stub today (see lessons.md 2026-06-04). Once §3 lands a
-	// proper TOTP enrolment story, derive the device fingerprint from
-	// r.RemoteAddr + r.UserAgent(), compare LOOSELY against user_device_
-	// fingerprints (/24 IP prefix, UA family — PSE 2026-06-04 schema), and on
-	// "new" insert + h.EmailDispatcher.SendNewDeviceLogin(...). CONSERVATIVE
-	// per the task: empty IP or empty UA → send anyway.
+	// Sprint 03 §2 (final wire) — successful-login audit + new-device-login
+	// email trigger. Order is load-bearing:
+	//   1. audit.Log: source-of-truth. If anything below fails, the audit
+	//      row stands on its own as the "user logged in" record.
+	//   2. fingerprint + IsKnown check.
+	//   3. If unknown → SendNewDeviceLogin (async via dispatcher goroutine)
+	//      THEN RecordSeen (so the next login from same device suppresses).
+	//   4. If known → RecordSeen alone (touches last_seen_at).
+	// RecordSeen errors only log — a failed UPSERT must NOT block the JWT
+	// response (the user has already authenticated; the worst case is
+	// they get one extra new-device email on their next login from the
+	// same device, which is the right side of the trade).
+	audit.Log(audit.AuditEntry{
+		Event:      audit.EventUserLogin,
+		CustomerID: user.CustomerID,
+		Action:     "login",
+		Result:     fmt.Sprintf("user %s logged in", user.Email),
+		Approver:   user.Email,
+		Tags:       []string{"auth", "login"},
+	})
+
+	fingerprint := auth.FingerprintFromRequest(r)
+	if h.TrustedDevices != nil {
+		known, ferr := h.TrustedDevices.IsKnown(r.Context(), user.ID, fingerprint)
+		if ferr != nil {
+			slog.Error("trusted_devices: IsKnown failed", "user", user.ID, "err", ferr)
+		} else if !known {
+			h.EmailDispatcher.SendNewDeviceLogin(
+				r.Context(),
+				user.Email,
+				fingerprint,
+				auth.IPHintFromRequest(r),
+				time.Now().UTC(),
+			)
+		}
+		if rerr := h.TrustedDevices.RecordSeen(r.Context(), user.ID, fingerprint); rerr != nil {
+			slog.Error("trusted_devices: RecordSeen failed", "user", user.ID, "err", rerr)
+		}
+	}
 
 	token, err := auth.GenerateToken(user.CustomerID, user.Email, string(user.Role))
 	if err != nil {

@@ -123,7 +123,19 @@ func (d *PostmarkDispatcher) SendHITLResolved(ctx context.Context, customerID, a
 
 // --- New device login ----------------------------------------------------
 
-func (d *PostmarkDispatcher) SendNewDeviceLogin(ctx context.Context, userEmail, ipAddr, userAgent string, when time.Time) {
+// SendNewDeviceLogin — ADR-0007 acceptance gate: the template body NEVER
+// binds the raw IP, the raw user-agent, or the device fingerprint. ipHint
+// must already be in "192.x.x.42" form (caller redacts via
+// auth.RedactIPForEmail); deviceFingerprint goes only to the slog forensic
+// trail. Future work: persist deviceFingerprint to a `metadata jsonb`
+// column on email_log so the forensic trail is queryable post-incident
+// (requires a migration; out of scope for the v1 wire).
+func (d *PostmarkDispatcher) SendNewDeviceLogin(ctx context.Context, userEmail, deviceFingerprint, ipHint string, when time.Time) {
+	slog.Info("email new-device-login fired",
+		"recipient", userEmail,
+		"fingerprint", deviceFingerprint,
+		"ip_hint", ipHint,
+	)
 	go d.fire(ctx, fireArgs{
 		EventType: EventNewDeviceLogin,
 		To:        userEmail,
@@ -131,9 +143,9 @@ func (d *PostmarkDispatcher) SendNewDeviceLogin(ctx context.Context, userEmail, 
 		Subject:   "Kernel — login from a new device",
 		Tmpl:      "new_device_login",
 		Data: map[string]interface{}{
-			"IPAddr":    ipAddr,
-			"UserAgent": userAgent,
-			"When":      when.UTC().Format(time.RFC3339),
+			"IPHint":       ipHint,
+			"When":         when.UTC().Format(time.RFC1123),
+			"DashboardURL": d.dashboardURL,
 		},
 	})
 }

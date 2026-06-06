@@ -7,6 +7,7 @@ import (
 
 	"github.com/onkernel/kernel/internal/approval"
 	"github.com/onkernel/kernel/internal/audit"
+	"github.com/onkernel/kernel/internal/auth"
 	"github.com/onkernel/kernel/internal/circuit"
 	"github.com/onkernel/kernel/internal/control"
 	"github.com/onkernel/kernel/internal/crypto"
@@ -82,6 +83,14 @@ type ProxyHandler struct {
 	// so trigger sites can call e.g. h.EmailDispatcher.SendHITLPending(...)
 	// without nil-checking.
 	EmailDispatcher email.Dispatcher
+
+	// Sprint 03 §2 (final wire) — trusted-device gate for the new-device-
+	// login email. HandleLogin computes a fingerprint from the request and
+	// uses this store to decide "have we seen this device for this user?";
+	// fresh fingerprint → fire SendNewDeviceLogin + UPSERT row. Always
+	// non-nil after BuildProxyHandler; integration tests can swap in a
+	// stub by mutating this field after setupEnv.
+	TrustedDevices auth.TrustedDevices
 }
 
 func NewProxyHandler(engine *policy.Engine, agentStore identity.AgentStore, tokenStore *token.TokenStore, targetMap map[string]string, cm *circuit.Manager, as approval.ApprovalStore, sessStore *session.Store, controlStore control.Store, pm *plan.Manager, cs *customer.Store, ns *notification.Service, ps *policy.PgPolicyStore, aus *audit.PgAuditStore) *ProxyHandler {

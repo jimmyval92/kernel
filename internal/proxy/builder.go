@@ -10,6 +10,7 @@ import (
 
 	"github.com/onkernel/kernel/internal/approval"
 	"github.com/onkernel/kernel/internal/audit"
+	"github.com/onkernel/kernel/internal/auth"
 	"github.com/onkernel/kernel/internal/circuit"
 	"github.com/onkernel/kernel/internal/control"
 	"github.com/onkernel/kernel/internal/crypto"
@@ -174,6 +175,11 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 		slog.Warn("POSTMARK_SERVER_TOKEN unset; email dispatcher will skip all sends (rows still recorded in email_log)")
 	}
 	handler.EmailDispatcher = emailDispatcher
+
+	// Sprint 03 §2 (final wire) — trusted_devices store. Always wired
+	// (no env-gate); a nil store would silently suppress the new-device-
+	// login email which is the failure mode the alert exists to prevent.
+	handler.TrustedDevices = auth.NewPgTrustedDevices(db)
 
 	// W1.9 — wire the Slack integration plumbing. IntegrationStore is always
 	// constructed (cheap, just wraps *sql.DB). The Slack-specific pieces are

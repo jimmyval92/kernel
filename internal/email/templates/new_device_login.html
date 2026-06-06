@@ -1,12 +1,30 @@
 <!doctype html>
+<!--
+  Sprint 03 §2 — new-device-login security email.
+
+  REDACTION CONTRACT: this template binds only redacted strings:
+    - IPHint: "192.x.x.42" — first+last octet of an IPv4 address;
+              IPv6 collapses to "first-hextet:…:last-hextet". Full
+              addresses are NEVER bound.
+    - When:   human-readable timestamp (RFC1123) from the dispatcher.
+
+  Redaction happens in internal/auth/trusted_device.go (RedactIPForEmail)
+  before the dispatcher call; templates MUST NEVER reference raw
+  user_agent, raw IP, accept_language, or the device fingerprint hash.
+  Otherwise we leak a tracker signal back to the user's own inbox.
+
+  Device-family hints (e.g. "Firefox on macOS") were considered and
+  deferred — parsing UA strings reliably is its own can of worms, and
+  PSE's spec said redacted IP + timestamp is enough for v1.
+-->
 <html><body style="font-family:system-ui,sans-serif;color:#111;max-width:560px;margin:0 auto;padding:24px">
 <h2>Login from a new device</h2>
 <p>We saw a successful login to your Kernel account from a device or location we haven't seen before. If this was you, no action is needed.</p>
-<p>If you don't recognise this, <strong>reset your password immediately</strong>.</p>
+<p>If you don't recognise this, <strong>reset your password immediately</strong> and revoke active sessions from the dashboard.</p>
 <table style="font-size:14px;color:#222;border-collapse:collapse">
 <tr><td style="padding:4px 12px 4px 0;color:#666">When</td><td>{{.When}}</td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">IP address</td><td><code>{{.IPAddr}}</code></td></tr>
-<tr><td style="padding:4px 12px 4px 0;color:#666">Browser</td><td><code>{{.UserAgent}}</code></td></tr>
+<tr><td style="padding:4px 12px 4px 0;color:#666">From</td><td><code>{{.IPHint}}</code></td></tr>
 </table>
+<p style="margin-top:20px"><a href="{{.DashboardURL}}/settings/security" style="display:inline-block;padding:10px 18px;background:#111;color:#fff;text-decoration:none;border-radius:6px">Review security activity</a></p>
 <p style="color:#999;font-size:12px">— Kernel Security</p>
 </body></html>

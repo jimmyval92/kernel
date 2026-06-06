@@ -65,10 +65,17 @@ func setupTOTP(t *testing.T) *totpEnv {
 	if err := database.RunMigrations(db); err != nil {
 		t.Fatalf("migrations: %v", err)
 	}
-	if _, err := db.Exec(`TRUNCATE user_backup_codes, users, customers RESTART IDENTITY CASCADE`); err != nil {
+	if _, err := db.Exec(`TRUNCATE email_log, user_backup_codes, users, customers RESTART IDENTITY CASCADE`); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
-	built, err := proxy.BuildProxyHandler(db, &policy.VaultConfig{}, proxy.BuildOpts{SkipApprovalWorker: true})
+	// SkipWebhookWorker: §4 webhooks merged into main, the worker is now
+	// part of every BuildProxyHandler call. TOTP tests don't exercise
+	// webhook delivery and the worker would log "sql: database is closed"
+	// noise on test teardown.
+	built, err := proxy.BuildProxyHandler(db, &policy.VaultConfig{}, proxy.BuildOpts{
+		SkipApprovalWorker: true,
+		SkipWebhookWorker:  true,
+	})
 	if err != nil {
 		t.Fatalf("BuildProxyHandler: %v", err)
 	}

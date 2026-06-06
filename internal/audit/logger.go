@@ -53,6 +53,11 @@ const (
 	EventFeatureNotInTier  Event = "feature_not_in_tier"
 	EventAuditPruned       Event = "audit_pruned"
 
+	// Auth events — Sprint 03 §2 final wire (login success). Emitted by
+	// HandleLogin after TOTP verify; the new-device-login email + the
+	// trusted_devices UPSERT are derived from this audit row.
+	EventUserLogin Event = "user_login"
+
 	// Slack approval events (W1.9). Emitted by the dispatch goroutine + the
 	// /v1/slack/interactions callback. Reuse EventApproved/EventRejected
 	// when a Slack user is the approver — distinguish via the

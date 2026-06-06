@@ -35,6 +35,11 @@ jobs:
           go-version-file: go.mod
 
       - name: golangci-lint
-        uses: golangci/golangci-lint-action@v6
+        # v8 installs golangci-lint v2.x by default — v1.x (installed by
+        # @v6) is built with Go ≤1.24 and refuses to read a `go 1.25.5`
+        # module ("the Go language version used to build golangci-lint is
+        # lower than the targeted Go version"). The v2 config schema lives
+        # in .golangci.yml at the repo root.
+        uses: golangci/golangci-lint-action@v8
         with:
           version: latest

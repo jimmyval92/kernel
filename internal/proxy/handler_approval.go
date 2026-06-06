@@ -12,6 +12,7 @@ import (
 	"github.com/onkernel/kernel/internal/auth"
 	"github.com/onkernel/kernel/internal/compliance"
 	"github.com/onkernel/kernel/internal/governance"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 func (h *ProxyHandler) HandleListApprovals(w http.ResponseWriter, r *http.Request) {
@@ -129,6 +130,18 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
 			Rationale:        &approveRationale,
 		})
+
+		// Sprint 03 §4 — emit hitl.resolved (approved).
+		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]interface{}{
+			"customer_id": req.CustomerID,
+			"agent_id":    req.AgentID,
+			"approval_id": input.ID,
+			"action":      req.Action,
+			"decision":    "approved",
+			"approver":    claims.Email,
+			"token_id":    t.ID,
+			"chain_id":    req.ChainID,
+		})
 	} else {
 		if _, ok := h.ApprovalStore.Finalise(input.ID, false, ""); !ok {
 			http.Error(w, "Failed to finalise rejection", http.StatusInternalServerError)
@@ -150,6 +163,18 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 			Approver:         claims.Email,
 			RegulatoryAnchor: req.RegulatoryAnchor, // W1.9-F.anchors — inherit from pending row
 			Rationale:        &rejectRationale,
+		})
+
+		// Sprint 03 §4 — emit hitl.resolved (rejected).
+		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]interface{}{
+			"customer_id": req.CustomerID,
+			"agent_id":    req.AgentID,
+			"approval_id": input.ID,
+			"action":      req.Action,
+			"decision":    "rejected",
+			"approver":    claims.Email,
+			"reason":      input.Reason,
+			"chain_id":    req.ChainID,
 		})
 		json.NewEncoder(w).Encode(map[string]string{"status": "denied", "reason": input.Reason})
 	}

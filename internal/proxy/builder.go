@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -21,6 +22,7 @@ import (
 	"github.com/onkernel/kernel/internal/policy"
 	"github.com/onkernel/kernel/internal/session"
 	"github.com/onkernel/kernel/internal/token"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 // BuildOpts controls optional behaviour during proxy assembly. Empty values get
@@ -37,6 +39,10 @@ type BuildOpts struct {
 	// Tests set this true to avoid the goroutine leak between runs; production
 	// always wants the worker.
 	SkipApprovalWorker bool
+	// SkipWebhookWorker omits the outbound-webhook delivery goroutine.
+	// Sprint 03 §4 — tests that drive the worker manually (processOne)
+	// set this true; production wants the polling ticker on.
+	SkipWebhookWorker bool
 }
 
 // Built bundles the proxy handler plus the underlying stores. main.go consumes
@@ -69,6 +75,11 @@ type Built struct {
 	// W2.1 — Ed25519 audit signer. The public half is served at
 	// /.well-known/kernel-audit-signing-key.pem for offline chain verification.
 	AuditSigner audit.AuditSigner
+
+	// Sprint 03 §4 — outbound webhooks.
+	WebhookStore      *webhook.PgStore
+	WebhookDispatcher *webhook.Dispatcher
+	WebhookWorker     *webhook.Worker
 }
 
 // BuildProxyHandler assembles every store, the policy engine, the circuit
@@ -178,6 +189,24 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	handler.SlackDispatcher = slackDispatcher
 	handler.SecretEnc = secretEnc
 
+	// Sprint 03 §4 — outbound webhook fan-out. Store + dispatcher always
+	// wired; the worker only starts when SkipWebhookWorker is false (tests
+	// keep it off to avoid goroutine leaks between runs; production wants it).
+	webhookStore := webhook.NewPgStore(db)
+	webhookDispatcher := webhook.NewDispatcher(webhookStore)
+	handler.WebhookStore = webhookStore
+	handler.WebhookDispatcher = webhookDispatcher
+	// Production wiring: leave Handler.WebhookURLValidator nil so
+	// webhookURLValidator() falls back to DefaultValidator (strict). Pass
+	// nil to NewWorker for the same default. The relaxed validator is
+	// reachable ONLY from test code that explicitly assigns it — there is
+	// no env-var or config switch. PSE review 2026-06-05.
+	var webhookWorker *webhook.Worker
+	if !opts.SkipWebhookWorker {
+		webhookWorker = webhook.NewWorker(webhookStore, secretEnc, 0, nil)
+		webhookWorker.Start(context.Background())
+	}
+
 	built := &Built{
 		Handler:          handler,
 		PlanManager:      planManager,
@@ -198,6 +227,9 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 		SlackDispatcher:  slackDispatcher,
 		SecretEnc:        secretEnc,
 		AuditSigner:      auditSigner,
+		WebhookStore:     webhookStore,
+		WebhookDispatcher: webhookDispatcher,
+		WebhookWorker:    webhookWorker,
 	}
 
 	if opts.EnablePlayground {

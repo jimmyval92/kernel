@@ -25,6 +25,7 @@ import (
 	"github.com/onkernel/kernel/internal/scanner"
 	"github.com/onkernel/kernel/internal/session"
 	"github.com/onkernel/kernel/internal/token"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 // HandleAgentAction is the unified endpoint: POST /v1/agent-action
@@ -517,6 +518,18 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			DurationMs: time.Since(startTime).Milliseconds(),
 			Rationale:  &escalationRationale,
 			Context:    actionCtx,
+		})
+
+		// Sprint 03 §4 — emit hitl.requested.
+		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]interface{}{
+			"customer_id": agent.CustomerID,
+			"agent_id":    agent.ID,
+			"approval_id": pending.ID,
+			"action":      req.Action,
+			"amount":      amount,
+			"currency":    currency,
+			"chain_id":    chainID,
+			"reason":      escalationRationale,
 		})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)

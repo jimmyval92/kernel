@@ -18,6 +18,7 @@ import (
 	"github.com/onkernel/kernel/internal/crypto"
 	"github.com/onkernel/kernel/internal/customer"
 	"github.com/onkernel/kernel/internal/plan"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 func (h *ProxyHandler) HandleListTeam(w http.ResponseWriter, r *http.Request) {
@@ -216,6 +217,15 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 	// seed-sandbox-customer` flow + as a future opt-in (e.g., a "populate
 	// my sandbox with examples" button in the dashboard for customers who
 	// prefer that). It is intentionally NOT called from any auto-path.
+
+	// Sprint 03 §4 — emit customer.registered to any configured webhook
+	// endpoints. Fire-and-forget; failure to enqueue is logged in the
+	// dispatcher, never blocks the 201.
+	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerRegistered, map[string]interface{}{
+		"customer_id":   customerID,
+		"email":         req.AdminEmail,
+		"registered_at": time.Now().UTC().Format(time.RFC3339),
+	})
 
 	// Self-serve registration lands active=false (see step 1). Report that
 	// truthfully — the prior hardcoded "active" contradicted the activation

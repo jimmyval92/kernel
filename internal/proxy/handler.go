@@ -19,6 +19,7 @@ import (
 	"github.com/onkernel/kernel/internal/policy"
 	"github.com/onkernel/kernel/internal/session"
 	"github.com/onkernel/kernel/internal/token"
+	"github.com/onkernel/kernel/internal/webhook"
 )
 
 func extractAuth(r *http.Request) string {
@@ -60,6 +61,20 @@ type ProxyHandler struct {
 	SlackState       *slack.StateStore
 	SlackDispatcher  *slack.Dispatcher // dispatches Block Kit messages to Slack chat.postMessage; nil = use default
 	SecretEnc        *crypto.SecretEncrypter
+
+	// Sprint 03 §4 — outbound webhooks. Trigger sites call
+	// h.WebhookDispatcher.EmitEvent(...) after their existing audit.Log.
+	// Always non-nil after BuildProxyHandler so trigger sites don't nil-check.
+	WebhookStore        *webhook.PgStore
+	WebhookDispatcher   *webhook.Dispatcher
+	// WebhookURLValidator gates customer-supplied URLs at create+patch
+	// time (the worker carries its own copy for send-time DNS-rebinding
+	// defense). Production wiring sets DefaultValidator; integration
+	// tests mutate this field to LoopbackAllowingValidator so httptest
+	// receivers reach the handler. Nil → webhookURLValidator() falls
+	// back to DefaultValidator. There is intentionally NO env-var
+	// equivalent — see url_safety.go's threat-model block.
+	WebhookURLValidator webhook.URLValidator
 }
 
 func NewProxyHandler(engine *policy.Engine, agentStore identity.AgentStore, tokenStore *token.TokenStore, targetMap map[string]string, cm *circuit.Manager, as approval.ApprovalStore, sessStore *session.Store, controlStore control.Store, pm *plan.Manager, cs *customer.Store, ns *notification.Service, ps *policy.PgPolicyStore, aus *audit.PgAuditStore) *ProxyHandler {

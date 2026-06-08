@@ -165,6 +165,19 @@ lint:
 	@echo "Running linters..."
 	@go vet ./...
 
+# Run before every PR + as a required CI check.
+# Greps email/notification template directories for forbidden raw bindings.
+.PHONY: check-templates
+check-templates:
+	@FORBIDDEN='\.IPAddr|\.UserAgent|\.Password|\.Token|\.Secret|\.APIKey|\.SessionID|\.FullSSN|\.CardNumber'; \
+	if grep -rn -E "{{($$FORBIDDEN)}}" internal/email/templates/ 2>/dev/null; then \
+	    echo ""; \
+	    echo "FORBIDDEN binding detected in template — ADR-0007 redaction violation."; \
+	    echo "Use redacted-hint variants (e.g. {{.IPHint}}, {{.CardLast4}})."; \
+	    exit 1; \
+	fi
+	@echo "templates: ok"
+
 test1:
 	@chmod +x scripts/run_test.sh
 	@./scripts/run_test.sh test1

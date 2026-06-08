@@ -103,26 +103,11 @@ func (d Delivery) IsTerminal() bool {
 	return d.DeliveredAt != nil || d.FailedPermanentlyAt != nil
 }
 
-// backoffSchedule is the per-attempt wait per Sprint 03 §4 acceptance:
-// 1s, 5s, 30s, 5min, 1hr — 5 attempts total. attemptCount is the number of
-// attempts ALREADY MADE; the schedule returns how long to wait before
-// attempt N+1. After 5 attempts the worker marks failed_permanently_at.
-func backoffSchedule(attemptCount int) time.Duration {
-	switch attemptCount {
-	case 0:
-		return 0 // fire immediately on enqueue
-	case 1:
-		return 1 * time.Second
-	case 2:
-		return 5 * time.Second
-	case 3:
-		return 30 * time.Second
-	case 4:
-		return 5 * time.Minute
-	default:
-		return 1 * time.Hour
-	}
-}
+// Sprint 03 §4 backoff schedule: 1s, 5s, 30s, 5min, 1hr — 5 attempts total.
+// The schedule is encoded directly in SQL inside PgStore.ClaimNextReady (a
+// CASE on attempt_count multiplied by the jitter factor); we don't carry a
+// Go-side mirror because every drift between the two would be a bug. If you
+// edit the schedule, edit pg_store.go and update this comment.
 
 // MaxAttempts is the hard ceiling — after this many attempts, the worker
 // marks the delivery failed_permanently_at and stops retrying.

@@ -54,3 +54,43 @@
 - **Tests that share rate-limit buckets cross-contaminate.** Discovered during Sprint 03 §6 wiring 2026-06-08. The audit-stream handler enforces 1 req/sec/customer. Initial bucket was a package-level var, which (a) the test process's first test exhausts for the second test in the same Go test binary if they share customer IDs, and (b) crosses test/prod boundary if a test boot ever shipped to prod. **Fix**: make the bucket a per-instance struct field (`ProxyHandler.AuditStreamBucket`), construct it fresh in `BuildProxyHandler`, keep a package-level fallback for tests that route the handler directly without going through `BuildProxyHandler`. **Pattern**: any in-process state that affects request admission (rate limit, circuit breaker, dedup map, replay-protection cache) MUST live on the constructed instance, not at package scope — otherwise sharing semantics surface as flakes that only reproduce when test order changes.
 - **Stash leakage across branch switches silently restores OTHER branches' files.** Discovered during Sprint 03 §6 session 2026-06-08. Flow: `git stash` on branch A (uncommitted from earlier session), `git checkout main && git checkout -b new-branch`, write new files, `git stash` again with the same default message, `git checkout main`, `git checkout new-branch`, `git stash pop` — pop's `untracked-files` portion can collide with files written by the new branch AND silently merge in files belonging to the OLDER stash because both stashes carry index entries. Result: tracked-file edits from the new branch get reverted while untracked files from BOTH branches end up in the working tree. **Symptom**: `git status` shows unexpected modifications in files unrelated to your task. **Fix-it-faster pattern**: at session start, `git stash list` BEFORE making any new stash, drop stale ones you don't recognise, OR use named stashes (`git stash push -m "siem-jsonl WIP"`) so you can target the right one on pop. **General principle**: stashes are an interactive-developer tool; in an agent loop they're a footgun. Prefer "commit WIP to a throwaway branch" over "stash + checkout".
 - **golang-migrate tracks state via a `schema_migrations` table; a deleted/renumbered migration file leaves the table pointing at a non-existent version.** Hit during §5 setup 2026-06-06: my prior session shipped a 000036_add_trusted_devices migration (applied to my local test DB) that never merged to main. When I started §5 and authored a new 000036_add_notification_preferences (different content, same version number), golang-migrate saw "version 36 already applied" and SKIPPED my new migration — every test failed with `relation "notification_preferences" does not exist`. I renamed to 000037 to dodge the collision; the test DB then errored with `no migration found for version 36: file does not exist` because the embedded migrations FS no longer had a 000036 file. **Fix**: `UPDATE schema_migrations SET version = 35, dirty = false` on the test DB to roll the tracker back, plus drop any lingering objects from the orphaned migration. **Pattern**: when a feature branch's migration file is RENAMED or DELETED before merge, the dev DB needs a manual cleanup — `make reset-db` (drop + recreate) is the nuclear option; the surgical option is the UPDATE above. **Future grep**: any PR that renames a migration file in the same diff that creates it is a candidate for this trap; document the dev-DB cleanup step in the PR body. **General principle**: migration version numbers are append-only by convention; renumbering a never-merged migration is fine for the PR but breaks every dev who ran the old version locally.
+- **Email/notification templates with customer-bound data MUST grep-pass a
+  forbidden-binding check at CI time — not just human code review.**
+  Hit during Sprint 03 §2 new-device-login forward-port 2026-06-08: the
+  original 02ff963 branch shipped `{{.IPAddr}}` + `{{.UserAgent}}` raw
+  in the template body — a direct ADR-0007 redaction violation
+  ("templates never contain raw secrets, PII, or full payloads — only
+  redacted hints + dashboard URL"). It survived the original §2 BE's
+  self-review AND PSE review AND QA pass undetected, for the same reason
+  every template-injection / encoding bug survives initial review:
+  templates LOOK like they're doing the right thing because the variable
+  name is plausible (IPAddr "is" an IP, which is what redaction is
+  about). The forward-port caught it on second-look.
+
+  **Pattern**: every template directory gets a Makefile target
+  (`make check-templates` or similar) that greps for forbidden bindings
+  and FAILS the build on any hit. Forbidden set (extend as new sensitive
+  fields surface):
+    {{.IPAddr}}        → use {{.IPHint}} (first+last octet)
+    {{.UserAgent}}     → use {{.DeviceLabel}} or omit
+    {{.Password}}      → never bind raw
+    {{.Token}}         → never bind (use {{.MagicLink}} with single-use URL)
+    {{.Secret}}        → never bind
+    {{.APIKey}}        → never bind
+    {{.SessionID}}     → never bind
+    {{.FullSSN}}       → never bind
+    {{.CardNumber}}    → never bind (use {{.CardLast4}})
+
+  Add the target to `make pre-merge` so it runs locally before push,
+  AND wire it into CI as a required check. Human review is necessary
+  but not sufficient — when something LOOKS plausible, only mechanical
+  checks catch it.
+
+  **Future grep**: any new template directory (`internal/*/templates/`,
+  `internal/*/email/templates/`, slack message templates) gets the same
+  forbidden-binding check applied at CI time.
+
+  **Related ADR**: ADR-0007 §"EU data residency mitigation" — the
+  redaction discipline is the contract that makes the US-residency
+  trade-off acceptable. Without the CI check, that trade-off has no
+  enforcement mechanism.

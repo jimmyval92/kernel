@@ -22,6 +22,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Check email templates (ADR-0007 redaction)
+        run: make check-templates
+
       - name: Test
         run: go test ./internal/scanner/ ./internal/circuit/ ./internal/policy/ ./internal/intent/ -race -count=1
 

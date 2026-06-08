@@ -53,6 +53,14 @@ const (
 	EventFeatureNotInTier  Event = "feature_not_in_tier"
 	EventAuditPruned       Event = "audit_pruned"
 
+	// Auth events — Sprint 03 §2 final wire (login success). Emitted by
+	// HandleLogin after TOTP verify; the new-device-login email + the
+	// trusted_devices UPSERT are derived from this audit row. Also carries
+	// customer_id so it lands in the customer-scoped audit projection the
+	// Sprint 03 §6 SIEM stream serves; no agent_id because the actor is a
+	// human user.
+	EventUserLogin Event = "user_login"
+
 	// Slack approval events (W1.9). Emitted by the dispatch goroutine + the
 	// /v1/slack/interactions callback. Reuse EventApproved/EventRejected
 	// when a Slack user is the approver — distinguish via the
@@ -63,11 +71,6 @@ const (
 	EventSlackApprovalRequested Event = "slack_approval_requested"
 	EventSlackDispatchFailed    Event = "slack_dispatch_failed"
 	EventSlackCallbackInvalid   Event = "slack_callback_invalid"
-
-	// Sprint 03 §6 — successful dashboard / SDK auth login. Carries
-	// customer_id so it lands in the customer-scoped audit projection the
-	// SIEM stream serves; no agent_id because the actor is a human user.
-	EventUserLogin Event = "user_login"
 )
 
 type AuditEntry struct {

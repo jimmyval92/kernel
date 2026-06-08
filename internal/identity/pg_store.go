@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/lib/pq"
 	"golang.org/x/crypto/bcrypt"
 
 	"github.com/onkernel/kernel/internal/database"
@@ -25,7 +26,7 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 		return nil, errors.New("missing API key")
 	}
 
-	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id FROM agents")
+	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes FROM agents")
 	if err != nil {
 		return nil, err
 	}
@@ -41,7 +42,8 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 		var id, name, keyHash, customerID string
 		var workspaceID sql.NullString
 		var policyJson []byte
-		if err := rows.Scan(&id, &name, &keyHash, &policyJson, &customerID, &workspaceID); err != nil {
+		var scopes pq.StringArray
+		if err := rows.Scan(&id, &name, &keyHash, &policyJson, &customerID, &workspaceID, &scopes); err != nil {
 			continue
 		}
 
@@ -55,6 +57,7 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 				CustomerID: customerID,
 				Name:       name,
 				KeyHash:    keyHash,
+				Scopes:     []string(scopes),
 			}
 			if workspaceID.Valid {
 				a.WorkspaceID = workspaceID.String
@@ -91,16 +94,27 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 // playground seeder, the per-customer sandbox seeder, the admin agent-create
 // endpoint after PR2 step B4 lands) should set agent.WorkspaceID explicitly.
 func (s *PgAgentStore) Register(agent Agent, customerID string) error {
+	// Scopes nil-coalesce — same shape as the `pq.Array(nil)` lesson on
+	// every NOT NULL TEXT[] column. Sprint 03 §6 migration 000038 sets the
+	// column DEFAULT to '{full_access}', but a Register call that passes
+	// scopes=nil explicitly would otherwise persist SQL NULL on the upsert
+	// branch and trip the NOT NULL. Default to full_access so the back-compat
+	// promise extends to every Register call site that hasn't been updated
+	// to set scopes.
+	scopes := agent.Scopes
+	if len(scopes) == 0 {
+		scopes = []string{ScopeFullAccess}
+	}
 	_, err := s.db.Exec(
-		`INSERT INTO agents (id, name, key_hash, customer_id, workspace_id) VALUES ($1, $2, $3, $4, $5)
-		 ON CONFLICT (id) DO UPDATE SET key_hash = EXCLUDED.key_hash, name = EXCLUDED.name, customer_id = EXCLUDED.customer_id, workspace_id = EXCLUDED.workspace_id`,
-		agent.ID, agent.Name, agent.KeyHash, customerID, database.NullString(agent.WorkspaceID),
+		`INSERT INTO agents (id, name, key_hash, customer_id, workspace_id, scopes) VALUES ($1, $2, $3, $4, $5, $6)
+		 ON CONFLICT (id) DO UPDATE SET key_hash = EXCLUDED.key_hash, name = EXCLUDED.name, customer_id = EXCLUDED.customer_id, workspace_id = EXCLUDED.workspace_id, scopes = EXCLUDED.scopes`,
+		agent.ID, agent.Name, agent.KeyHash, customerID, database.NullString(agent.WorkspaceID), pq.Array(scopes),
 	)
 	return err
 }
 
 func (s *PgAgentStore) List() []Agent {
-	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id FROM agents")
+	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes FROM agents")
 	if err != nil {
 		return []Agent{}
 	}
@@ -111,7 +125,9 @@ func (s *PgAgentStore) List() []Agent {
 		var a Agent
 		var policyJson []byte
 		var workspaceID sql.NullString
-		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID); err == nil {
+		var scopes pq.StringArray
+		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID, &scopes); err == nil {
+			a.Scopes = []string(scopes)
 			if workspaceID.Valid {
 				a.WorkspaceID = workspaceID.String
 			}
@@ -149,7 +165,7 @@ func (s *PgAgentStore) AgentBelongsTo(agentID, customerID string) bool {
 }
 
 func (s *PgAgentStore) ListByCustomer(customerID string) []Agent {
-	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id FROM agents WHERE customer_id = $1", customerID)
+	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes FROM agents WHERE customer_id = $1", customerID)
 	if err != nil {
 		return []Agent{}
 	}
@@ -160,7 +176,9 @@ func (s *PgAgentStore) ListByCustomer(customerID string) []Agent {
 		var a Agent
 		var policyJson []byte
 		var workspaceID sql.NullString
-		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID); err == nil {
+		var scopes pq.StringArray
+		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID, &scopes); err == nil {
+			a.Scopes = []string(scopes)
 			if workspaceID.Valid {
 				a.WorkspaceID = workspaceID.String
 			}

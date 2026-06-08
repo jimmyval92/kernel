@@ -401,6 +401,18 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 	// "new" insert + h.EmailDispatcher.SendNewDeviceLogin(...). CONSERVATIVE
 	// per the task: empty IP or empty UA → send anyway.
 
+	// Sprint 03 §6 — audit the successful login. Lands BEFORE the JWT is
+	// issued so a downstream token-issuance failure still leaves the login
+	// attempt visible to the SIEM. Carries no agent_id (the actor is a
+	// human user); the user's email is in `approver` for SIEM pivot queries.
+	audit.Log(audit.AuditEntry{
+		Event:      audit.EventUserLogin,
+		CustomerID: user.CustomerID,
+		Approver:   user.Email,
+		Result:     "user authenticated",
+		Tags:       []string{"auth", "login"},
+	})
+
 	token, err := auth.GenerateToken(user.CustomerID, user.Email, string(user.Role))
 	if err != nil {
 		http.Error(w, "Failed to generate token", http.StatusInternalServerError)

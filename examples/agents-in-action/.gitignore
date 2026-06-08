@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# NB: uv.lock IS committed — this is a reference application, not a library.
+# Downstream users get reproducible env via `uv sync`. If this were a library
+# meant to be installed by other projects, we'd gitignore it instead.

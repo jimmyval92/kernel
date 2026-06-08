@@ -124,13 +124,6 @@ linters:
       # inside the goroutine; pre-existing on main, separate cleanup.
       - path: internal/proxy/handler_slack_dispatch.go
         text: "Error return value of `h\\.NotifService\\.Notify(HITL|Slack)`"
-      # webhook.backoffSchedule — dead helper left over from §4 webhooks
-      # (PR #14). The live retry schedule lives in the SQL CASE inside
-      # PgStore.ClaimNextReady, so the Go function is unused. Removal is
-      # a Go-code change tracked separately; this PR is infra-only.
-      - path: internal/webhook/types.go
-        linters: [unused]
-        text: "func backoffSchedule is unused"
 
     # Generated / vendored / migration paths skip all linters. We don't
     # have generated code today, but list the patterns for consistency.

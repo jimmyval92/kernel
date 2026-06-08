@@ -63,7 +63,13 @@ type Dispatcher interface {
 	SendPasswordReset(ctx context.Context, userEmail, resetToken string)
 	SendHITLPending(ctx context.Context, customerID, approvalID string, rationale HITLRationale, recipients []string)
 	SendHITLResolved(ctx context.Context, customerID, approvalID, decision, reason string, recipients []string)
-	SendNewDeviceLogin(ctx context.Context, userEmail, ipAddr, userAgent string, when time.Time)
+	// SendNewDeviceLogin fires when HandleLogin detects a fresh
+	// (user, device-fingerprint) pair. The CALLER must pre-redact ipHint
+	// to the "192.x.x.42" form (see auth.RedactIPForEmail) — the
+	// dispatcher does NOT redact, and the template does NOT bind any
+	// raw signals. deviceFingerprint is logged for forensic trail and
+	// is never written into the email body.
+	SendNewDeviceLogin(ctx context.Context, userEmail, deviceFingerprint, ipHint string, when time.Time)
 	SendTamperDetected(ctx context.Context, customerID string, badChainSeq int64, expectedHashHex, storedHashHex string, recipients []string)
 }
 

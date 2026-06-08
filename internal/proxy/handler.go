@@ -90,6 +90,13 @@ type ProxyHandler struct {
 	// BuildProxyHandler; trigger sites never nil-check.
 	NotifPrefs     *notification.PreferenceResolver
 	NotifPrefStore notification.PreferenceStore
+
+	// Sprint 03 §6 — per-customer 1-req/sec bucket gating
+	// GET /api/audit/stream. nil → handler falls back to the package-level
+	// default bucket (see handler_audit_stream.go). BuildProxyHandler
+	// sets a fresh bucket per proxy instance so test and prod boots can't
+	// share rate-limit state.
+	AuditStreamBucket *auditStreamRateBucket
 }
 
 func NewProxyHandler(engine *policy.Engine, agentStore identity.AgentStore, tokenStore *token.TokenStore, targetMap map[string]string, cm *circuit.Manager, as approval.ApprovalStore, sessStore *session.Store, controlStore control.Store, pm *plan.Manager, cs *customer.Store, ns *notification.Service, ps *policy.PgPolicyStore, aus *audit.PgAuditStore) *ProxyHandler {
@@ -170,4 +177,9 @@ type RegistrationRequest struct {
 	Name        string              `json:"name"`
 	Description string              `json:"description"`
 	Policy      *policy.AgentPolicy `json:"policy,omitempty"`
+	// Scopes (Sprint 03 §6) — optional list of permission scopes for the
+	// minted key. Omitting it (or passing an empty array) yields the
+	// back-compat default {full_access}. Use {"audit:read"} to mint a
+	// SIEM-only credential customers point at GET /api/audit/stream.
+	Scopes []string `json:"scopes,omitempty"`
 }

@@ -63,6 +63,11 @@ const (
 	EventSlackApprovalRequested Event = "slack_approval_requested"
 	EventSlackDispatchFailed    Event = "slack_dispatch_failed"
 	EventSlackCallbackInvalid   Event = "slack_callback_invalid"
+
+	// Sprint 03 §6 — successful dashboard / SDK auth login. Carries
+	// customer_id so it lands in the customer-scoped audit projection the
+	// SIEM stream serves; no agent_id because the actor is a human user.
+	EventUserLogin Event = "user_login"
 )
 
 type AuditEntry struct {

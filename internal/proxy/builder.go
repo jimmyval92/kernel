@@ -191,6 +191,11 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	handler.NotifPrefStore = notifPrefStore
 	handler.NotifPrefs = notification.NewPreferenceResolver(notifPrefStore)
 
+	// Sprint 03 §6 — per-instance audit-stream rate-limit bucket. Each
+	// boot gets a fresh bucket so test runs can't share 1Hz state with
+	// each other (and certainly not with prod).
+	handler.AuditStreamBucket = newAuditStreamRateBucket()
+
 	// W1.9 — wire the Slack integration plumbing. IntegrationStore is always
 	// constructed (cheap, just wraps *sql.DB). The Slack-specific pieces are
 	// only built if env vars are present; otherwise the handler returns a

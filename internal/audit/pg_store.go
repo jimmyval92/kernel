@@ -817,6 +817,91 @@ func (s *PgAuditStore) ListAdminAudit(approver string, since time.Time, limit in
 	return entries, nil
 }
 
+// StreamRow is the projection the Sprint 03 §6 SIEM NDJSON endpoint serves.
+// Surfaces only the fields the briefing fixes; hash chain columns are
+// excluded so the projection is read-only by construction.
+type StreamRow struct {
+	ID          string                 `json:"id"`
+	CustomerID  string                 `json:"customer_id"`
+	WorkspaceID string                 `json:"workspace_id,omitempty"`
+	ChainID     string                 `json:"chain_id,omitempty"`
+	ChainSeq    int64                  `json:"chain_seq"`
+	AgentID     string                 `json:"agent_id,omitempty"`
+	Event       string                 `json:"event"`
+	Verdict     string                 `json:"verdict,omitempty"`
+	Action      string                 `json:"action,omitempty"`
+	Amount      float64                `json:"amount,omitempty"`
+	Currency    string                 `json:"currency,omitempty"`
+	Rationale   *governance.Rationale  `json:"rationale,omitempty"`
+	Context     *actioncontext.Context `json:"context,omitempty"`
+	Timestamp   string                 `json:"timestamp"`
+}
+
+// ListForStream serves the SIEM NDJSON endpoint. Returns the next page of
+// audit rows for `customerID` whose (chain_seq, id) sort key is strictly
+// greater than (afterSeq, afterID). limit is clamped by the caller.
+//
+// CRITICAL — cross-tenant safety: WHERE clause pins customer_id = $1. A
+// forged cursor referencing another customer's chain_seq filters only
+// WITHIN the caller's customer scope — never leaks rows. Returning 0 rows
+// (rather than 4xx) is intentional: distinguishing valid-cursor-no-rows
+// from cursor-from-another-tenant would leak chain depth via status code.
+// `chain_seq IS NOT NULL` excludes legacy / system rows.
+func (s *PgAuditStore) ListForStream(customerID string, afterSeq int64, afterID string, limit int) ([]StreamRow, error) {
+	rows, err := s.db.Query(`
+		SELECT id, customer_id, workspace_id, chain_id, chain_seq, agent_id, event, verdict, action, amount, currency, rationale, context, created_at
+		FROM audit_events
+		WHERE customer_id = $1
+		  AND chain_seq IS NOT NULL
+		  AND (chain_seq > $2 OR (chain_seq = $2 AND id > $3))
+		ORDER BY chain_seq ASC, id ASC
+		LIMIT $4
+	`, customerID, afterSeq, afterID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	out := make([]StreamRow, 0, limit)
+	for rows.Next() {
+		var r StreamRow
+		var workspaceID, chainID, verdict, action, currency sql.NullString
+		var amount sql.NullFloat64
+		var chainSeq sql.NullInt64
+		var rationaleJson, contextJson []byte
+		var t time.Time
+		if err := rows.Scan(&r.ID, &r.CustomerID, &workspaceID, &chainID, &chainSeq, &r.AgentID, &r.Event, &verdict, &action, &amount, &currency, &rationaleJson, &contextJson, &t); err != nil {
+			continue
+		}
+		if workspaceID.Valid {
+			r.WorkspaceID = workspaceID.String
+		}
+		if chainID.Valid {
+			r.ChainID = chainID.String
+		}
+		if chainSeq.Valid {
+			r.ChainSeq = chainSeq.Int64
+		}
+		if verdict.Valid {
+			r.Verdict = verdict.String
+		}
+		if action.Valid {
+			r.Action = action.String
+		}
+		if amount.Valid {
+			r.Amount = amount.Float64
+		}
+		if currency.Valid {
+			r.Currency = currency.String
+		}
+		r.Rationale = unmarshalRationale(rationaleJson)
+		r.Context = unmarshalContext(contextJson)
+		r.Timestamp = t.UTC().Format(time.RFC3339)
+		out = append(out, r)
+	}
+	return out, nil
+}
+
 // GetMonthlyActionCount returns the number of audit events for a customer in the current calendar month.
 // Used for plan-tier action limit enforcement.
 func (s *PgAuditStore) GetMonthlyActionCount(customerID string) (int, error) {

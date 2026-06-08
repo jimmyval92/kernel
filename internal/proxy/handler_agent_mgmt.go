@@ -108,11 +108,20 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 	apiKey, keyHash := identity.GenerateAPIKey(identity.KeyEnvForWorkspaceKind(workspaceKind), customerID, req.ID)
 
 	// 5. Register Agent
+	// Sprint 03 §6 — scopes default to {full_access} when the caller omits
+	// the field (back-compat). Passing scopes=["audit:read"] mints a
+	// SIEM-only credential; the API key still authenticates as an agent,
+	// but the scope check on /v1/agent-action denies write surfaces.
+	scopes := req.Scopes
+	if len(scopes) == 0 {
+		scopes = []string{identity.ScopeFullAccess}
+	}
 	newAgent := identity.Agent{
 		ID:          req.ID,
 		Name:        req.Name,
 		WorkspaceID: workspaceID,
 		KeyHash:     keyHash,
+		Scopes:      scopes,
 	}
 	if err := h.AgentStore.Register(newAgent, customerID); err != nil {
 		http.Error(w, "Failed to register agent: "+err.Error(), http.StatusInternalServerError)
@@ -183,6 +192,7 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 		"agent_id": req.ID,
 		"customer": cust.Name,
 		"plan":     cust.PlanTier,
+		"scopes":   scopes,
 	})
 }
 

@@ -270,6 +270,10 @@ func main() {
 
 	// Audit & approvals
 	http.HandleFunc("/api/audit", auth.AuthMiddleware(pHandler.HandleListAudit))
+	// Sprint 03 §6 — SIEM NDJSON pull endpoint. Auth is API-key (Bearer
+	// ok_live_… / ok_sand_…), NOT JWT — this is for shipper machines, not
+	// the dashboard. Scope check + rate-limit live inside the handler.
+	http.HandleFunc("/api/audit/stream", pHandler.HandleAuditStream)
 	http.HandleFunc("/api/audit/get", auth.AuthMiddleware(pHandler.HandleGetAuditLog))
 	http.HandleFunc("/api/audit/report", auth.AuthMiddleware(pHandler.HandleAuditReport))
 	http.HandleFunc("/api/audit/tag", auth.AuthMiddleware(pHandler.HandleToggleAuditTag))

@@ -21,6 +21,33 @@ type Agent struct {
 	AllowedActions []string `json:"allowed_actions"`
 	DeniedActions  []string `json:"denied_actions"`
 	KeyHash        string   `json:"-"` // Never expose key hash
+	// Scopes restricts what the bearer of this API key may do. Sprint 03 §6
+	// migration 000038 added the column with DEFAULT '{full_access}' — every
+	// pre-existing key + every new key whose creation request omits scopes
+	// grandfathers into full_access (no behaviour change vs pre-§6).
+	Scopes []string `json:"scopes,omitempty"`
+}
+
+// Scope vocabulary. Centralised so handlers + migrations + docs stay in sync.
+const (
+	ScopeFullAccess = "full_access"
+	ScopeAuditRead  = "audit:read"
+)
+
+// HasScope reports whether the bearer's scopes include `want` OR the umbrella
+// `full_access` scope. Always returns false for a nil/empty Scopes slice —
+// defense in depth against a write path that somehow lands a key with no
+// scopes (the NOT NULL DEFAULT in migration 000038 should make this unreachable).
+func (a *Agent) HasScope(want string) bool {
+	if a == nil || len(a.Scopes) == 0 {
+		return false
+	}
+	for _, s := range a.Scopes {
+		if s == want || s == ScopeFullAccess {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Agent) ValidateKey(key string) bool {

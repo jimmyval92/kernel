@@ -223,11 +223,48 @@ func (s *Store) ListUsers(customerID string) ([]User, error) {
 	return users, nil
 }
 
+// ListActiveAdmins returns every active admin user (role='admin',
+// status='active') for a customer as full User structs. Sprint 03 §5
+// (multi-channel notifs) needs user IDs to gate dispatch per-user against
+// notification_preferences; ListAdminEmails returns only emails and lost
+// the ID, forcing a second lookup. The (id, email) pair is the only
+// contract: don't add expensive joins here, this is on the hit-the-DB-
+// once-per-trigger hot path.
+func (s *Store) ListActiveAdmins(customerID string) ([]User, error) {
+	if customerID == "" {
+		return []User{}, nil
+	}
+	rows, err := s.db.Query(
+		`SELECT id, customer_id, email, name, role, status, created_at
+		 FROM users
+		 WHERE customer_id = $1 AND role = $2 AND status = 'active'`,
+		customerID, string(RoleAdmin),
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []User{}
+	for rows.Next() {
+		var u User
+		var roleStr string
+		if err := rows.Scan(&u.ID, &u.CustomerID, &u.Email, &u.Name, &roleStr, &u.Status, &u.CreatedAt); err == nil {
+			u.Role = UserRole(roleStr)
+			out = append(out, u)
+		}
+	}
+	return out, nil
+}
+
 // ListAdminEmails returns the email addresses of every active admin user
 // (role='admin', status='active') for a customer. Used by the email
 // dispatcher to fan out HITL + tamper-detected alerts to the people
 // authorised to act on them. Returns an empty slice (never nil) so the
 // caller can range over the result without a nil check.
+//
+// Prefer ListActiveAdmins when you need user IDs (e.g. for the per-user
+// notification-preferences gate). This helper stays for the callers that
+// only care about the email recipient set.
 func (s *Store) ListAdminEmails(customerID string) ([]string, error) {
 	if customerID == "" {
 		return []string{}, nil

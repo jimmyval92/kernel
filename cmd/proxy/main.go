@@ -158,6 +158,24 @@ func main() {
 	http.HandleFunc("/api/auth/2fa/disable", pHandler.HandleDisableTOTP)
 	http.HandleFunc("/api/auth/2fa/regenerate-backup-codes", pHandler.HandleRegenerateBackupCodes)
 
+	// Sprint 03 §5 — per-user notification preferences. The path is
+	// shared across GET/PUT/PATCH; net/http's DefaultServeMux dispatches
+	// by URL, so we route on method inside a single handler. Cross-tenant
+	// safety is enforced inside each handler: user_id is derived from
+	// the JWT email claim, never from the request body.
+	http.HandleFunc("/api/users/me/notification-preferences", func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			pHandler.HandleListNotificationPreferences(w, r)
+		case http.MethodPut:
+			pHandler.HandleBulkUpdateNotificationPreferences(w, r)
+		case http.MethodPatch:
+			pHandler.HandlePatchNotificationPreference(w, r)
+		default:
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
+	})
+
 	// Playground (public, IP-rate-limited)
 	playgroundRateLimit := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

@@ -82,6 +82,14 @@ type ProxyHandler struct {
 	// so trigger sites can call e.g. h.EmailDispatcher.SendHITLPending(...)
 	// without nil-checking.
 	EmailDispatcher email.Dispatcher
+
+	// Sprint 03 §5 — per-user notification preferences. NotifPrefs is the
+	// read-side gate the dispatch paths consult (ShouldSend +
+	// AnyAdminEnabled); NotifPrefStore is the persistence layer the 3
+	// endpoint handlers write through. Always non-nil after
+	// BuildProxyHandler; trigger sites never nil-check.
+	NotifPrefs     *notification.PreferenceResolver
+	NotifPrefStore notification.PreferenceStore
 }
 
 func NewProxyHandler(engine *policy.Engine, agentStore identity.AgentStore, tokenStore *token.TokenStore, targetMap map[string]string, cm *circuit.Manager, as approval.ApprovalStore, sessStore *session.Store, controlStore control.Store, pm *plan.Manager, cs *customer.Store, ns *notification.Service, ps *policy.PgPolicyStore, aus *audit.PgAuditStore) *ProxyHandler {

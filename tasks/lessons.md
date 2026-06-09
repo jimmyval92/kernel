@@ -94,3 +94,41 @@
   redaction discipline is the contract that makes the US-residency
   trade-off acceptable. Without the CI check, that trade-off has no
   enforcement mechanism.
+
+- **HTTP-dispatch helpers with two parallel error-routing strategies must
+  document the routing matrix at the function top.** Discovered 2026-06-08
+  during the Sprint 04 kernel-python SDK polish (PR kernel-python#1). The
+  client's `_request` helper interleaves TWO error-handling branches:
+  - **Structured envelope path** via `errors.from_response()` — handles 402,
+    400, and any 4xx response with an `error.code` body field. Returns a
+    typed sibling exception class (`ScannerBlockedError`,
+    `PolicyDeniedError`, etc.).
+  - **Legacy status-code switch** — handles 401, 403, 429, 503. Returns
+    generic exceptions with `reason` + `status` fields only.
+
+  **The trap**: adding a new HTTP status to the backend (or a new
+  `error.code` to the structured contract) requires the SDK author to put
+  it in the RIGHT branch. Forget and behavior diverges silently — the new
+  status falls through to whichever fallback is reached first, returning a
+  less-typed exception than intended. Customers see opaque errors;
+  exception-type-based control flow stops working.
+
+  **Pattern**: any function that combines two HTTP-error-handling
+  strategies starts with a comment block listing exactly which codes go
+  through which branch, e.g.:
+
+  ```python
+  # Status code routing — KEEP IN SYNC WHEN ADDING NEW CODES OR
+  # error.code VALUES:
+  #   Structured (errors.from_response): 400, 402, all 4xx with
+  #     `error.code` body field
+  #   Legacy (status switch): 401, 403, 429, 503
+  ```
+
+  When adding a new code, the comment block IS the diff target — reviewers
+  see the routing decision explicitly. **Future grep**: any new
+  HTTP-dispatch helper added to a client library, check for two-branch
+  routing and require this comment block before the diff lands. **General
+  principle**: dual-strategy dispatch needs a published routing matrix or
+  one strategy will silently absorb cases the other strategy was supposed
+  to handle.

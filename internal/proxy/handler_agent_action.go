@@ -589,6 +589,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			Status:  "executed",
 			TokenID: tok.ID,
 			Result:  map[string]interface{}{"message": "Action approved and executed.", "token_id": tok.ID},
+			Message: fmt.Sprintf("Action %q approved and executed (no downstream webhook configured).", req.Action),
 		})
 		return
 	}
@@ -649,6 +650,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		Status:  "executed",
 		TokenID: tok.ID,
 		Result:  resultMap,
+		Message: fmt.Sprintf("Action %q executed successfully.", req.Action),
 	})
 }
 

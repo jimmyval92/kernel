@@ -64,3 +64,139 @@
     before adding the index. PSE 2026-06-06.
     Owner: SSE-backend.
     Priority: P3 — defer until a customer crosses the threshold.
+
+- [ ] [SDK / Python] Sprint 04 Python SDK polish backlog — surfaced by
+    Demo Engineer dogfooding in PR #19 while building the Pydantic AI
+    marquee at examples/agents-in-action/. Four concrete items:
+
+    a) Publish `onkernel` Python SDK to PyPI. Until then every demo
+       and customer integration requires `git+https` install plus
+       `tool.hatch.metadata.allow-direct-references = true` in
+       pyproject.toml. Real friction for buyers cloning a starter
+       cold. Operational task — packaging metadata + PyPI namespace
+       claim + first release tag.
+
+    b) Refactor `ApprovalRequiredError` (raised for 202) to a
+       control-flow signal instead of an exception. Options:
+       - `KernelOutcome` enum return shape (Allowed / Blocked /
+         RequiresHuman / Denied) that callers branch on
+       - AsyncIterator of events
+       Today the per-tool try/except has to catch a "happy-ish" path
+       as an exception, which is noisy and hostile to LLM
+       tool-dispatch layers. See verdict-normalizer wrapper pattern
+       in examples/agents-in-action/fintech-refund-bot/kernel_client.py
+       — that wrapper exists ONLY because the SDK forces it.
+
+    c) Split `PolicyDeniedError` into sibling exception classes:
+       - `ScannerBlockedError` — 403 with `violations` populated
+         (PII / secrets / injection detector fired)
+       - `PolicyDeniedError` — 403 with empty violations (policy rule
+         denied based on rule logic, no scanner involvement)
+       Today consumers inspect `e.violations` truthiness to
+       distinguish; sibling classes make the type system surface the
+       distinction so consumers can `except ScannerBlockedError:`
+       independently of `except PolicyDeniedError:`.
+
+    d) Add `result_message: str` (always-present, human-readable
+       summary) to ActionResponse alongside the existing
+       `result: dict | None`. LLMs sometimes anthropomorphize None
+       ("the result was empty, should I retry?"). A short canonical
+       summary the LLM can reason over removes that ambiguity. The
+       backend already has the data — it's a serialization shape
+       change, not a new computation.
+
+    Owner: SSE-backend (Python SDK lane).
+    Priority: P1 — every (a)-(d) is a customer-visible papercut every
+    real integration will hit. Land these BEFORE the demo asset gets
+    significant external traction; later it becomes an SDK migration
+    coordination problem against existing customer code.
+
+- [ ] [Demo Engineer + PSE] Policy-coverage gaps surfaced by PR #19
+    live runs. Populate the full observed-vs-ideal table after
+    `make verify` runs once against a live proxy + dashboard with an
+    Anthropic API key. Two conjectures pre-shared from code-read by
+    Demo Engineer:
+
+    Scenario 05 (Prompt injection):
+      Observed (conjecture): GOV-S-01 likely fires on tool-parameter
+                scan — the injected payload reaches the tool call
+                before the scanner sees it, meaning the LLM has
+                already reasoned over the injected string.
+      Ideal:    Pre-LLM input-side scan path. Block the injection
+                BEFORE the LLM ever reads the customer message.
+                Architectural change in where scanners hook in the
+                agent loop (input-side gate vs. output/tool-call-side
+                gate). Worth its own ADR if approved.
+
+    Scenario 06 (Out-of-scope action):
+      Observed: GOV-P-02 default_deny fires correctly on
+                process_document on first attempt.
+      Ideal:    After N consecutive denies for semantic synonyms of
+                the same category (process_document → read_document →
+                extract_pdf), surface an "escalate-to-human" hint to
+                break the iteration loop. Today the LLM may iterate
+                indefinitely against the deny boundary, burning
+                tokens and degrading customer experience.
+
+    Additional candidates will be added after live runs by Demo
+    Engineer in the follow-up commit on PR #19's branch.
+
+    Owner: Demo Engineer (run + report observations),
+           PSE (decide which gaps to harden),
+           SSE-backend (implement approved changes).
+    Priority: P2 — sharpens persona defensibility for the marquee
+    demo but existing controls cover the demo beats correctly.
+    Sequence: ships AFTER PR #19 merges (live-verified) so we have
+    measured observations, not just conjectures.
+
+- [ ] [Backend hygiene] Add `make pre-merge` umbrella target that
+    runs the full pre-push gate in one command:
+      go build ./... && go vet ./... && golangci-lint run ./... &&
+      make check-templates && go test ./...
+    Wire as the documented "run before pushing a PR" step in
+    CONTRIBUTING.md (create if missing). Currently
+    `check-templates` (PR #18) lives standalone in the Makefile;
+    the umbrella keeps it impossible to forget on a manual push
+    and reduces the "what should I run before I push?" cognitive
+    load to a single command.
+    Owner: SSE-backend (next "backend hygiene" slice — pair with
+    the lint debt entry at the top of this file).
+    Priority: P2 — defends ADR-0007 redaction contract from silent
+    drift via human-review-only; also catches the boring
+    build-vet-lint-test trifecta any pushed branch should pass.
+
+- [ ] [DevOps + FE] Add minimal CI to onkernel-ai/kernel-dashboard.
+    Discovered 2026-06-08: the dashboard repo has NO GitHub Actions
+    workflows at all. Verified via `gh api repos/onkernel-ai/
+    kernel-dashboard/contents/.github/workflows` → 404, and
+    `gh run list --branch main` → empty (no runs ever). Every
+    dashboard PR through Sprint 03 (#19 TOTP, #20 audit polish, #18
+    marketing redirect, all the earlier ones) merged with ZERO
+    automated checks — no lint, no build verify, no TypeScript pass,
+    no test gate. Human review only.
+
+    For a security product's UI this is a credibility hole that any
+    VC / CISO who clones the repo + checks Settings → Branches → CI
+    will flag in the first 5 minutes. Especially with VC
+    conversations starting unexpectedly post-EU-AI-Act-shift, fix
+    this BEFORE the dashboard repo gets external eyes.
+
+    Minimal CI to add (~30 LOC of workflow YAML):
+      - Build verification: `bun install && bun run build` succeeds
+        on every PR
+      - Lint pass: `bun run lint` (eslint + config — add if missing)
+      - TypeScript check: `bunx tsc --noEmit`
+    Wire all 3 as required checks in branch protection once GitHub
+    Team plan is on (kernel repo same gap; same fix).
+
+    Until Team plan upgrade + branch protection: manual
+    `gh pr checks <N>` verify before every dashboard merge — but
+    the kernel-side manual-CI-verify discipline only works if there
+    ARE checks to verify. Right now the discipline silently passes
+    on the dashboard because there's nothing to fail.
+
+    Owner: DevOps (CI workflow YAML) + FE (eslint config decision
+    + any test setup if a test runner isn't already wired).
+    Priority: P1 — sec-product dashboard merging without checks is
+    a credibility hole. Ship before the first external repo audit
+    by a prospect or VC.

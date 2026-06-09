@@ -16,7 +16,8 @@
         demo-test-1 demo-test-2 demo-test-3 demo-tests demo-test-hitl \
         demo-approve-last demo-reject-last \
         demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5 \
-        demo-control-group demo-encrypted-agent demo-isolation
+        demo-control-group demo-encrypted-agent demo-isolation \
+        hugo-demo
 
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
 TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
@@ -870,6 +871,52 @@ demo-decisions-all: _demo_check_key
 #   7. make demo-encrypted-agent       (registers acme-encrypted-bot, fires one)
 #
 # Then: make demo-everything
+# hugo-demo — Hugo-facing 10-min walkthrough wrapper. Wraps demo-everything
+# with pre-flight + dashboard URL + a narration cheat sheet at the end. No new
+# scenarios; reuses the proven 7-step flow. The companion script at
+# kernel-docs/sales/hugo-demo-2026-06-08.md tells Jimmy what to say at each
+# beat (Sprint 04 EU-AI-Act-pivot framing).
+hugo-demo:
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo "  HUGO-DEMO — 10-min walkthrough for the Sprint 04 sales pivot"
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo ""
+	@if [ ! -f $(DEMO_API_KEY_FILE) ]; then \
+	  echo "✗ Setup not complete — $(DEMO_API_KEY_FILE) missing."; \
+	  echo ""; \
+	  echo "  Run the setup once, then re-run 'make hugo-demo':"; \
+	  echo "    make demo-register-agent     # mints api key + attaches refund-bot policies"; \
+	  echo ""; \
+	  echo "  If 'demo-register-agent' errors, the customer needs activation first:"; \
+	  echo "    1. Open http://localhost:8081/register and register acme"; \
+	  echo "    2. make demo-activate"; \
+	  echo "    3. make demo-register-agent"; \
+	  exit 1; \
+	fi
+	@echo "▶ Pre-flight ok — running the full 7-step demo flow…"
+	@echo ""
+	@$(MAKE) demo-everything
+	@echo ""
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo "  ✓ Demo complete. Dashboard: http://localhost:8081/audit-log"
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo ""
+	@echo "  Narration cheat sheet (paired with hugo-demo-2026-06-08.md):"
+	@echo ""
+	@echo "  1. Guardrails (Layer 1)    — '15 attack paths blocked deterministically'"
+	@echo "  2. Decisions (Layer 3)     — '6 ALLOW + 6 DENY + 1 REQUIRE_HUMAN; policy-bounded'"
+	@echo "  3. HITL                    — 'human-OVER-the-loop: <10% of actions reach humans'"
+	@echo "  4. Control group (Layer 2) — 'GOV-C-01 economic circuit breaker'"
+	@echo "  5. Multi-tenant isolation  — 'cryptographic boundary, not just DB filter'"
+	@echo "  6. Encryption-verify       — 'envelope encryption, DB forensic proof'"
+	@echo "  7. Tamper-detect           — 'Ed25519 chain catches single-bit modification'"
+	@echo ""
+	@echo "  This week's adds (Sprint 04 — substrate for the pivot):"
+	@echo "    Tue: latency SLO published (replaces homepage 'under 1ms' with measured)"
+	@echo "    Thu: ?format=underwriter audit export (insurance-broker distribution)"
+	@echo "    Fri: POST /v1/decisions/{id}/confirm (chain-extension, paid Pro add-on)"
+	@echo ""
+
 demo-everything:
 	@echo "═══════════════════════════════════════════════════════════════════"
 	@echo "  DEMO-EVERYTHING — full platform smoke (pre-recording green-light)"

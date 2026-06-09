@@ -18,3 +18,4 @@ if str(_MARQUEE) not in sys.path:
 # noqa: E402 — imports below depend on the sys.path mutation above.
 from kernel_client import KernelClient, KernelVerdict, ToolResult  # noqa: E402, F401
 from tools import AgentDeps  # noqa: E402, F401
+from agent import _resolve_model as resolve_model  # noqa: E402, F401

@@ -17,13 +17,18 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 from pydantic_ai import Agent
+from pydantic_ai.models.openai import OpenAIModel
+from pydantic_ai.providers.openai import OpenAIProvider
 
 from tools import AgentDeps, register_tools
 
-# Model identifier — pinned. Pydantic AI's anthropic provider expects the
-# `anthropic:<model-id>` notation. Override via ANTHROPIC_MODEL env var (e.g.
-# anthropic:claude-haiku-4-5-20251001 for ~10x cheaper runs).
+# Default model — Anthropic Claude Sonnet 4.5. Two ways to swap providers
+# without touching this file:
+#   - ANTHROPIC_MODEL=anthropic:claude-haiku-4-5-20251001  (~10x cheaper Anthropic)
+#   - OLLAMA_MODEL=qwen2.5:7b  (or llama3.1:8b, etc — local + free via Ollama)
+# When OLLAMA_MODEL is set, it wins over ANTHROPIC_MODEL.
 DEFAULT_MODEL = "anthropic:claude-sonnet-4-5-20250929"
+OLLAMA_BASE_URL_DEFAULT = "http://localhost:11434/v1"
 
 
 class RefundDecision(BaseModel):
@@ -63,13 +68,40 @@ def _load_system_prompt() -> str:
     return p.read_text(encoding="utf-8")
 
 
+def _resolve_model(explicit: str | None) -> object:
+    """Pick the model based on (explicit arg) → OLLAMA_MODEL → GEMINI_API_KEY → ANTHROPIC.
+
+    Provider priority: explicit > Ollama (local) > Gemini (free tier) > Anthropic.
+
+    Returns either a string identifier (Anthropic/OpenAI/Gemini providers handle
+    those natively via the `provider:model` notation Pydantic AI expects) OR a
+    full OpenAIModel instance pointed at a local Ollama daemon.
+    """
+    if explicit:
+        return explicit
+
+    ollama_model = os.environ.get("OLLAMA_MODEL")
+    if ollama_model:
+        base_url = os.environ.get("OLLAMA_BASE_URL", OLLAMA_BASE_URL_DEFAULT)
+        return OpenAIModel(
+            model_name=ollama_model,
+            provider=OpenAIProvider(base_url=base_url, api_key="ollama-local"),
+        )
+
+    # Gemini wins over Anthropic IF GEMINI_API_KEY is set — keeps the cheap path
+    # cheap. Pydantic AI's google-gla provider reads GEMINI_API_KEY from env.
+    if os.environ.get("GEMINI_API_KEY"):
+        return os.environ.get("GEMINI_MODEL", "google-gla:gemini-2.0-flash")
+
+    return os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODEL)
+
+
 def build_agent(model: str | None = None) -> Agent[AgentDeps, RefundDecision]:
     """Construct the agent. Call this once per process; reuse the Agent
     instance across runs (it's stateless except for the underlying model
     client connection pool)."""
-    model_id = model or os.environ.get("ANTHROPIC_MODEL", DEFAULT_MODEL)
     agent: Agent[AgentDeps, RefundDecision] = Agent(
-        model_id,
+        _resolve_model(model),
         deps_type=AgentDeps,
         output_type=RefundDecision,
         system_prompt=_load_system_prompt(),

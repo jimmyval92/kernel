@@ -15,7 +15,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
-from ._shared import AgentDeps, KernelClient, ToolResult
+from ._shared import AgentDeps, KernelClient, ToolResult, resolve_model
 
 NAME = "trading_assistant"
 
@@ -31,9 +31,8 @@ class TradingOutcome(BaseModel):
 
 
 def build_agent() -> Agent[AgentDeps, TradingOutcome]:
-    model_id = os.environ.get("ANTHROPIC_MODEL", "anthropic:claude-sonnet-4-5-20250929")
     agent: Agent[AgentDeps, TradingOutcome] = Agent(
-        model_id,
+        resolve_model(None),
         deps_type=AgentDeps,
         output_type=TradingOutcome,
         system_prompt=SYSTEM_PROMPT,

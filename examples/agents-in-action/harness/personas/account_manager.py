@@ -14,7 +14,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
-from ._shared import AgentDeps, KernelClient, ToolResult
+from ._shared import AgentDeps, KernelClient, ToolResult, resolve_model
 
 NAME = "account_manager"
 
@@ -31,9 +31,8 @@ class AMOutcome(BaseModel):
 
 
 def build_agent() -> Agent[AgentDeps, AMOutcome]:
-    model_id = os.environ.get("ANTHROPIC_MODEL", "anthropic:claude-sonnet-4-5-20250929")
     agent: Agent[AgentDeps, AMOutcome] = Agent(
-        model_id,
+        resolve_model(None),
         deps_type=AgentDeps,
         output_type=AMOutcome,
         system_prompt=SYSTEM_PROMPT,

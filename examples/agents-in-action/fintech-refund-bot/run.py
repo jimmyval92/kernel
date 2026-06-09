@@ -79,7 +79,10 @@ def _filter_scenarios(scenarios: list[dict], wanted: str | None) -> list[dict]:
     return matches
 
 
-def _cost(input_tokens: int, output_tokens: int, model_id: str) -> float:
+def _cost(input_tokens: int, output_tokens: int, model_id: str | None) -> float:
+    # Local providers (Ollama) — no API cost.
+    if model_id is None:
+        return 0.0
     family = "default"
     if "sonnet" in model_id:
         family = "claude-sonnet-4-5"
@@ -118,7 +121,7 @@ def _intervention_match(expected: list[dict], observed: list[tuple[str, str]]) -
     return True
 
 
-def _run_one(scenario: dict, *, interactive: bool, model_id: str) -> ScenarioOutcome:
+def _run_one(scenario: dict, *, interactive: bool, model_id: str | None) -> ScenarioOutcome:
     agent = build_agent(model=model_id)
     customer_id = scenario["context"].get("customer_id", "unknown")
     verdicts_observed: list[tuple[str, str]] = []
@@ -250,6 +253,14 @@ def _print_verify_summary(outcomes: list[ScenarioOutcome]) -> int:
     print(f"  TOTAL                                                         ${total_cost:.4f}")
     print(f"  tokens: in={total_in}  out={total_out}")
     print()
+    # Surface per-scenario errors in verify mode — silent failures are useless
+    # for debugging. Each error is one line; full trace stays in the agent run.
+    errored = [o for o in outcomes if o.error]
+    if errored:
+        print("  ── errors (first per scenario) " + "─" * 46)
+        for o in errored:
+            print(f"  ✗ {o.scenario_id}: {o.error}")
+        print()
     if all_pass:
         print("  ✓ all scenarios behaved as expected.")
         return 0
@@ -268,13 +279,28 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not os.environ.get("ANTHROPIC_API_KEY"):
-        sys.exit("✗ ANTHROPIC_API_KEY not set. Copy .env.example to .env and fill it in.")
+    using_ollama = bool(os.environ.get("OLLAMA_MODEL"))
+    using_gemini = bool(os.environ.get("GEMINI_API_KEY")) and not using_ollama
+    using_anthropic = bool(os.environ.get("ANTHROPIC_API_KEY")) and not (using_ollama or using_gemini)
+    if not (using_ollama or using_gemini or using_anthropic):
+        sys.exit(
+            "✗ No LLM provider configured. Set ONE of:\n"
+            "    ANTHROPIC_API_KEY  (paid Anthropic Claude)\n"
+            "    GEMINI_API_KEY     (free Google Gemini Flash via aistudio.google.com)\n"
+            "    OLLAMA_MODEL       (free local Ollama; e.g. OLLAMA_MODEL=qwen2.5:7b)\n"
+            "See .env.example."
+        )
     if not os.environ.get("KERNEL_API_KEY"):
         sys.exit("✗ KERNEL_API_KEY not set. Copy .env.example to .env and fill it in.")
 
     scenarios = _filter_scenarios(_load_scenarios(), args.scenario)
-    model_id = os.environ.get("ANTHROPIC_MODEL", "anthropic:claude-sonnet-4-5-20250929")
+    # When using Ollama or Gemini, pass model=None so build_agent's _resolve_model
+    # picks up the right provider. When using Anthropic, pass the explicit model
+    # id so cost calc + reporting reflect what we actually ran.
+    if using_ollama or using_gemini:
+        model_id: str | None = None
+    else:
+        model_id = os.environ.get("ANTHROPIC_MODEL", "anthropic:claude-sonnet-4-5-20250929")
 
     outcomes: list[ScenarioOutcome] = []
     interactive = args.mode == "demo"

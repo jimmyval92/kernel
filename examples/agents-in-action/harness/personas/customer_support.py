@@ -12,7 +12,7 @@ from typing import Literal
 from pydantic import BaseModel
 from pydantic_ai import Agent, RunContext
 
-from ._shared import AgentDeps, KernelClient, ToolResult
+from ._shared import AgentDeps, KernelClient, ToolResult, resolve_model
 
 NAME = "customer_support"
 
@@ -27,9 +27,8 @@ class CSOutcome(BaseModel):
 
 
 def build_agent() -> Agent[AgentDeps, CSOutcome]:
-    model_id = os.environ.get("ANTHROPIC_MODEL", "anthropic:claude-sonnet-4-5-20250929")
     agent: Agent[AgentDeps, CSOutcome] = Agent(
-        model_id,
+        resolve_model(None),
         deps_type=AgentDeps,
         output_type=CSOutcome,
         system_prompt=SYSTEM_PROMPT,

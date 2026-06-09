@@ -17,7 +17,7 @@
         demo-approve-last demo-reject-last \
         demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5 \
         demo-control-group demo-encrypted-agent demo-isolation \
-        hugo-demo
+        hugo-demo demo-underwriter-export demo-execution-confirmation
 
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
 TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
@@ -871,6 +871,51 @@ demo-decisions-all: _demo_check_key
 #   7. make demo-encrypted-agent       (registers acme-encrypted-bot, fires one)
 #
 # Then: make demo-everything
+# ─── Sprint 04 feature demos ──────────────────────────────────────────────
+# These targets exercise the new Sprint 04 capabilities one at a time. They
+# work the moment BE ships each feature; until then they print a clear
+# "ships <day>" message and exit cleanly.
+
+# demo-underwriter-export — Sprint 04 Priority 2 demo.
+# Fires GET /api/audit/export?format=underwriter, pretty-prints the JSON.
+# Requires KERNEL_ADMIN_JWT (admin endpoint).
+demo-underwriter-export:
+	@if [ -z "$$KERNEL_ADMIN_JWT" ]; then \
+	  echo "✗ KERNEL_ADMIN_JWT not set. Log into the dashboard as admin and copy the JWT,"; \
+	  echo "  OR invoke POST /api/auth/login and capture the response."; \
+	  exit 1; \
+	fi
+	python3 examples/python/demo_underwriter_export.py \
+	  --customer $(DEMO_CUSTOMER) \
+	  --since $$(date -u -v-7d +%Y-%m-%d 2>/dev/null || date -u --date='7 days ago' +%Y-%m-%d) \
+	  --until $$(date -u +%Y-%m-%d)
+
+# demo-execution-confirmation — Sprint 04 Priority 3 demo.
+# Confirms execution against the most-recent ALLOW decision logged for the
+# demo agent. The agent's recent decisions live in audit_events; we pull the
+# latest ALLOW decision_id directly via psql for a one-command demo.
+demo-execution-confirmation:
+	@if [ ! -f $(DEMO_API_KEY_FILE) ]; then \
+	  echo "✗ no api key at $(DEMO_API_KEY_FILE). Run 'make demo-register-agent' first."; \
+	  exit 1; \
+	fi
+	@DECISION_ID=$$(psql -h localhost -d onkernel_db -t -A -c \
+	    "SELECT id FROM audit_events \
+	       WHERE customer_id = '$(DEMO_CUSTOMER)' \
+	         AND event = 'action_executed' \
+	       ORDER BY created_at DESC LIMIT 1" 2>/dev/null); \
+	if [ -z "$$DECISION_ID" ]; then \
+	  echo "✗ no recent ALLOW decision found for $(DEMO_CUSTOMER)."; \
+	  echo "  Fire one first: make demo-test-1"; \
+	  exit 1; \
+	fi; \
+	echo "▶ confirming execution against decision_id=$$DECISION_ID"; \
+	KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_execution_confirmation.py \
+	    --decision-id $$DECISION_ID \
+	    --outcome succeeded \
+	    --downstream-id "stripe_demo_$$(date +%s)"
+
 # hugo-demo — Hugo-facing 10-min walkthrough wrapper. Wraps demo-everything
 # with pre-flight + dashboard URL + a narration cheat sheet at the end. No new
 # scenarios; reuses the proven 7-step flow. The companion script at

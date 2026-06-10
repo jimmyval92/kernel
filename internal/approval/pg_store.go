@@ -115,19 +115,39 @@ func (s *PgApprovalStore) Finalise(id string, approved bool, tokenID string) (*R
 }
 
 func (s *PgApprovalStore) ListPending(customerID string) []*Request {
+	return s.listPendingFiltered(customerID, "")
+}
+
+// ListPendingByWorkspace filters via the effective workspace per row
+// (COALESCE(pa.workspace_id, a.workspace_id, '')) so existing rows whose
+// stored column is NULL still filter correctly through the agent join. Pass
+// workspaceID="" to disable the workspace filter (equivalent to ListPending).
+func (s *PgApprovalStore) ListPendingByWorkspace(customerID, workspaceID string) []*Request {
+	return s.listPendingFiltered(customerID, workspaceID)
+}
+
+func (s *PgApprovalStore) listPendingFiltered(customerID, workspaceID string) []*Request {
 	// workspace_id is resolved via COALESCE(stored column, agent's workspace)
 	// so the value is correct whether or not the column has been populated on
 	// the row yet (Feature 10). LEFT JOIN so a row whose agent was deleted
 	// still lists (with whatever the stored column holds, or '').
+	//
+	// Workspace filter pushes COALESCE into the WHERE so rows whose stored
+	// pa.workspace_id is NULL still filter correctly via the agent's workspace.
+	// $4 = '' disables the filter; non-empty enforces exact match on effective
+	// workspace.
 	rows, err := s.db.Query(`
 		SELECT pa.id, pa.chain_id, pa.customer_id, pa.agent_id, pa.action, pa.scope, pa.status,
 		       pa.created_at, pa.expires_at, pa.regulatory_anchor,
 		       COALESCE(pa.workspace_id, a.workspace_id, '') AS workspace_id
 		FROM pending_approvals pa
 		LEFT JOIN agents a ON a.id = pa.agent_id
-		WHERE pa.status = $1 AND pa.expires_at > $2 AND ($3 = '' OR pa.customer_id = $3)
+		WHERE pa.status = $1
+		  AND pa.expires_at > $2
+		  AND ($3 = '' OR pa.customer_id = $3)
+		  AND ($4 = '' OR COALESCE(pa.workspace_id, a.workspace_id, '') = $4)
 		ORDER BY pa.created_at DESC
-	`, string(StatusPending), time.Now(), customerID)
+	`, string(StatusPending), time.Now(), customerID, workspaceID)
 
 	if err != nil {
 		return nil

@@ -529,7 +529,15 @@ demo-register-multi-agents:
 # ask: "Hugo wants to see a policy created + linked + the approve/reject."
 # All targets default to the fintech-refund-bot persona (override PERSONA=...);
 # sandbox workspace by default for the new comprehensive flow.
-DEMO_POLICY_KIND?=sandbox
+# Policies created via 'make demo-generate-policy/policies' must land in the
+# same workspace as the demo agent ('acme-refund-bot' is registered to
+# acme-prod by 'make demo-register-agent'). Without this, policy_created
+# audit rows land in sandbox while the actual policy enforcement runs in
+# prod — confusing for sales demos (the Approval Queue + Audit Trail show
+# admin events in Sandbox even though the agent fires in Production).
+# Override on the command line for sandbox-only demos:
+#   make demo-generate-policies DEMO_POLICY_KIND=sandbox
+DEMO_POLICY_KIND?=prod
 # Demo base URL for the proxy. Override via env if the stack runs on a non-default port.
 DEMO_BASE_URL?=http://localhost:8080
 

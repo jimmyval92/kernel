@@ -27,11 +27,10 @@ func (h *ProxyHandler) HandleCircuitReset(w http.ResponseWriter, r *http.Request
 // otherwise. The dashboard's apiFetch attaches the header automatically so
 // the Sandbox/Production switcher sees workspace-specific numbers.
 //
-// NOTE: pending_approvals stays customer-wide because `pending_approvals` has
-// no workspace_id column yet (schema gap). Track as a known issue — for
-// demos, the count may include other-workspace pendings. Fix requires
-// migration adding workspace_id to pending_approvals + populating from
-// agents.workspace_id at write time.
+// pending_approvals filters via ListPendingByWorkspace which uses
+// COALESCE(pa.workspace_id, agent's workspace_id) to scope correctly even for
+// rows whose stored workspace_id is NULL — no migration required to fix the
+// stale state from before pending_approvals.workspace_id was added.
 func (h *ProxyHandler) HandleKPIs(w http.ResponseWriter, r *http.Request) {
 	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
 	w.Header().Set("Content-Type", "application/json")
@@ -58,7 +57,7 @@ func (h *ProxyHandler) HandleKPIs(w http.ResponseWriter, r *http.Request) {
 		"deny_count":          deny,
 		"blocked_count":       blocked,
 		"require_human_count": human,
-		"pending_approvals":   len(h.ApprovalStore.ListPending(customerID)),
+		"pending_approvals":   len(h.ApprovalStore.ListPendingByWorkspace(customerID, workspaceID)),
 	})
 }
 

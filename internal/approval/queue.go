@@ -50,7 +50,15 @@ type ApprovalStore interface {
 	CreatePending(customerID, agentID, action string, scope token.Scope, ttl time.Duration, chainID string, regulatoryAnchor []string) *Request
 	Get(id string) (*Request, bool)
 	Finalise(id string, approved bool, tokenID string) (*Request, bool)
+	// ListPending returns all pending approvals for the customer (workspace-blind).
+	// Use ListPendingByWorkspace for workspace-scoped counts.
 	ListPending(customerID string) []*Request
+	// ListPendingByWorkspace returns pending approvals filtered by workspace.
+	// Pass workspaceID="" for the workspace-blind behaviour of ListPending.
+	// The effective workspace per row is COALESCE(pa.workspace_id, agent's
+	// workspace_id, '') so rows whose stored column is NULL still filter
+	// correctly via the agent join.
+	ListPendingByWorkspace(customerID, workspaceID string) []*Request
 }
 
 type InMemoryStore struct {
@@ -125,6 +133,30 @@ func (s *InMemoryStore) ListPending(customerID string) []*Request {
 				pending = append(pending, req)
 			}
 		}
+	}
+	return pending
+}
+
+// ListPendingByWorkspace filters by workspace. The InMemoryStore doesn't
+// resolve agent workspaces (no join), so it filters only on the stored
+// WorkspaceID field — adequate for unit tests that exercise approval logic
+// without a backing agents table.
+func (s *InMemoryStore) ListPendingByWorkspace(customerID, workspaceID string) []*Request {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	var pending []*Request
+	for _, req := range s.requests {
+		if req.Status != StatusPending || !time.Now().Before(req.ExpiresAt) {
+			continue
+		}
+		if customerID != "" && req.CustomerID != customerID {
+			continue
+		}
+		if workspaceID != "" && req.WorkspaceID != workspaceID {
+			continue
+		}
+		pending = append(pending, req)
 	}
 	return pending
 }

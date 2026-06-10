@@ -17,7 +17,7 @@
         demo-approve-last demo-reject-last \
         demo-hijack demo-hijack-1 demo-hijack-2 demo-hijack-3 demo-hijack-4 demo-hijack-5 \
         demo-control-group demo-encrypted-agent demo-isolation \
-        hugo-demo demo-underwriter-export demo-execution-confirmation
+        hugo-demo hugo-pitch demo-underwriter-export demo-execution-confirmation
 
 DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable
 TEST_DATABASE_URL?=postgres://postgres:postgres@127.0.0.1:5432/onkernel_test?sslmode=disable
@@ -916,7 +916,90 @@ demo-execution-confirmation:
 	    --outcome succeeded \
 	    --downstream-id "stripe_demo_$$(date +%s)"
 
-# hugo-demo — Hugo-facing 10-min walkthrough wrapper. Wraps demo-everything
+# hugo-pitch — slim sales-meeting wrapper. Runs ONLY the beats that map
+# directly to Hugo's 5-point GTM brief (#1 closing the loop, #2 human-over-
+# the-loop, #4 underwriting telemetry, #5 confirm-and-amplify; #3 A2A skipped
+# per Jimmy 2026-06-09). ~5 min wall-clock. Drop guardrails + multi-tenant
+# (covered separately in the full hugo-demo when buyer wants the technical
+# deep dive).
+hugo-pitch:
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo "  HUGO-PITCH — slim 5-point sales-meeting walkthrough"
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo ""
+	@echo "  Maps to Hugo's GTM brief:"
+	@echo "    #1 Closing the loop          → Execution Confirmation API (Fri ship)"
+	@echo "    #2 Human-over-the-loop       → Decisions + HITL approval"
+	@echo "    #3 Multi-agent (A2A)         → deferred (not in this demo)"
+	@echo "    #4 Underwriting telemetry    → Tamper-detect + underwriter export (Thu)"
+	@echo "    #5 Confirm-and-amplify       → param caps + velocity + encryption"
+	@echo ""
+	@if [ ! -f $(DEMO_API_KEY_FILE) ]; then \
+	  echo "✗ Setup not complete — $(DEMO_API_KEY_FILE) missing."; \
+	  echo "  Run 'make demo-register-agent && make demo-attach-policy POLICY=refund' first."; \
+	  exit 1; \
+	fi
+	@curl -sf -m 2 -o /dev/null \
+	    http://localhost:8080/.well-known/kernel-audit-signing-key.pem || { \
+	  echo "✗ Proxy not reachable at http://localhost:8080."; \
+	  echo "  Open a separate terminal and run 'make run' first."; \
+	  exit 1; \
+	}
+	@echo ""
+	@echo "─── #2 Human-over-the-loop — selective routing (1-10% to humans) ───"
+	@echo "▶ 3 representative decisions: \$$500 ALLOW, \$$4,500 ALLOW, \$$7,500 REQUIRE_HUMAN"
+	@KERNEL_API_KEY=$$(cat $(DEMO_API_KEY_FILE)) \
+	  python3 examples/python/demo_runner.py accept-1 accept-3 test-hitl
+	@echo ""
+	@echo "─── #2 cont. + #1 foundation — HITL approval round-trip ──────────────"
+	@$(MAKE) demo-approve-last
+	@echo ""
+	@echo "─── #5a velocity — Control group (GOV-C-01) economic circuit breaker ─"
+	@$(MAKE) demo-control-group
+	@echo ""
+	@echo "─── #5c credentials never leave — envelope encryption ─────────────"
+	@echo "▶ Registering encrypted bot + firing an encrypted action (~10s)…"
+	@$(MAKE) demo-encrypted-agent 2>&1 | tail -8 || \
+	  echo "  ↑ agent likely already registered — proceeding to verify"
+	@echo ""
+	@$(MAKE) demo-encryption-verify
+	@echo ""
+	@echo "─── #4 foundation — tamper-evident audit chain ──────────────────────"
+	@$(MAKE) demo-tamper
+	@echo ""
+	@echo "─── #4 underwriter export (graceful pre-ship Thu 2026-06-11) ────────"
+	@$(MAKE) demo-underwriter-export || \
+	  echo "  ↑ expected pre-ship — ships Thu when BE merges Priority 2"
+	@echo ""
+	@echo "─── #1 Execution Confirmation API (graceful pre-ship Fri 2026-06-12) ─"
+	@$(MAKE) demo-execution-confirmation || \
+	  echo "  ↑ expected pre-ship — ships Fri when BE merges Priority 3"
+	@echo ""
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo "  ✓ hugo-pitch complete. Dashboard: http://localhost:8081/audit-log"
+	@echo "═══════════════════════════════════════════════════════════════════"
+	@echo ""
+	@echo "  Narration cheat sheet (per beat → Hugo's 5-point brief):"
+	@echo ""
+	@echo "  #2 Decisions     — 'Policy is the boundary. 1-10% to humans,"
+	@echo "                     90-99% deterministic. Policy author sets the rate.'"
+	@echo "  #2 HITL          — 'Human-OVER-the-loop, not human-in-the-loop.'"
+	@echo "  #5a Control group — 'Economic circuit breaker. GOV-C-01.'"
+	@echo "  #5c Encryption    — 'Customer holds the private key. We hold ciphertext."
+	@echo "                      Provable by DB-forensic inspection.'"
+	@echo "  #4 Tamper-detect  — 'Ed25519 chain catches single-bit modification."
+	@echo "                      Public verifier key — auditor checks offline.'"
+	@echo "  #4 Underwriter    — 'Thu adds underwriter-aligned format. Opens the"
+	@echo "                      broker channel — Lloyd's, Munich Re aiSure.'"
+	@echo "  #1 Confirmation   — 'Friday: paid API extends the chain to executed"
+	@echo "                      params. Datadog logs; this signs.'"
+	@echo ""
+	@echo "  Points NOT demonstrated (mention in narration if relevant):"
+	@echo "    #5b 'Policy lives in your repo' — copy fix via Lovable, no demo."
+	@echo "    #3  Multi-agent / A2A — Q3 2026 roadmap, see ADR-A2A spec."
+	@echo ""
+
+# hugo-demo — Hugo-facing full 10-min walkthrough wrapper. Wraps demo-everything
 # with pre-flight + dashboard URL + a narration cheat sheet at the end. No new
 # scenarios; reuses the proven 7-step flow. The companion script at
 # kernel-docs/sales/hugo-demo-2026-06-08.md tells Jimmy what to say at each

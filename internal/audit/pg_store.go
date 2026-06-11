@@ -161,12 +161,13 @@ func (s *PgAuditStore) LogEvent(entry AuditEntry) error {
 
 	if _, err = tx.Exec(`
 		INSERT INTO audit_events
-		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, rationale, context, created_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23)
+		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, rationale, context, created_at, parent_audit_id)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
 	`,
 		entry.ID, entry.CustomerID, database.NullString(entry.WorkspaceID), entry.ChainID, entry.AgentID, entry.Event, "", entry.Action,
 		entry.Amount, entry.Currency, entry.ReasoningTrace, resultJson, tagsJson, refsJson,
 		entry.DecisionSource, entry.Approver, pq.Array(regAnchor), chainSeq, chainHash, entrySignature, rationaleJson, contextJson, canonicalTime,
+		database.NullString(entry.ParentAuditID),
 	); err != nil {
 		return err
 	}
@@ -302,7 +303,8 @@ func (s *PgAuditStore) List(customerID string) ([]AuditEntry, error) {
 // under article 12 OR article 14 OR DORA 11" — auditors want the union, not
 // the (almost-always-empty) intersection. Locked per Tuesday standup.
 // (Sprint 04: phrasing corrected from "DORA 17" — Art. 17 is incident
-//  reporting; Art. 11 is the ICT risk-management framework anchor.)
+//
+//	reporting; Art. 11 is the ICT risk-management framework anchor.)
 func (s *PgAuditStore) ListWithAnchors(customerID string, anchors []string) ([]AuditEntry, error) {
 	if len(anchors) == 0 {
 		return s.List(customerID)

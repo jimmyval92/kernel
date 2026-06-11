@@ -28,19 +28,24 @@ const (
 	LayerIntent  Layer = "intent"
 	LayerPolicy  Layer = "policy"
 	LayerControl Layer = "control"
+	// LayerVerification is the post-action egress layer (Sprint 04, GOV-V-01).
+	// Unlike the others it runs AFTER the verdict — it reconciles what the agent
+	// actually executed in the customer_targets egress against what was approved
+	// at the gate. Not part of the inline request pipeline.
+	LayerVerification Layer = "verification"
 )
 
 // Control is one governance control. The metadata here is what an external
 // auditor sees (via the docs/governance/{id} page) and what the compliance
 // export groups by.
 type Control struct {
-	ID          string `json:"id"`           // "GOV-D-02" — stable, never reused
-	Name        string `json:"name"`         // "Secret Shield"
-	Layer       Layer  `json:"layer"`        // scanner | intent | policy | control
-	Summary     string `json:"summary"`      // one-line description of what it enforces
-	OWASP       string `json:"owasp"`        // "LLM06" (empty if none)
-	EUAIAct     string `json:"eu_ai_act"`    // "Art. 15" (empty if none)
-	Remediation string `json:"remediation"`  // default remediation hint; may be overridden per-event
+	ID          string `json:"id"`          // "GOV-D-02" — stable, never reused
+	Name        string `json:"name"`        // "Secret Shield"
+	Layer       Layer  `json:"layer"`       // scanner | intent | policy | control
+	Summary     string `json:"summary"`     // one-line description of what it enforces
+	OWASP       string `json:"owasp"`       // "LLM06" (empty if none)
+	EUAIAct     string `json:"eu_ai_act"`   // "Art. 15" (empty if none)
+	Remediation string `json:"remediation"` // default remediation hint; may be overridden per-event
 }
 
 // Registry is the canonical control set. Keyed by control ID.
@@ -105,11 +110,11 @@ var Registry = map[string]Control{
 		Remediation: "To allow this action, add an explicit rule for it in the agent's policy, or route it through REQUIRE_HUMAN.",
 	},
 	"GOV-C-01": {
-		ID:          "GOV-C-01",
-		Name:        "Control Group",
-		Layer:       LayerControl,
-		Summary:     "Enforces rate limits, spend caps, and circuit breakers shared across an agent's control group.",
-		OWASP:       "LLM10",
+		ID:      "GOV-C-01",
+		Name:    "Control Group",
+		Layer:   LayerControl,
+		Summary: "Enforces rate limits, spend caps, and circuit breakers shared across an agent's control group.",
+		OWASP:   "LLM10",
 		// DORA citation correction (Sprint 04): the GOV-C-01 control's
 		// regulatory anchor is the ICT risk-management framework
 		// (DORA Art. 11), NOT incident reporting (Art. 17). Art. 17 is
@@ -117,6 +122,15 @@ var Registry = map[string]Control{
 		// product). Audit-trail evidence anchors are Arts. 5–16 + Art. 11.
 		EUAIAct:     "DORA Art. 11",
 		Remediation: "Raise the relevant limit on the control group, or investigate why the agent exceeded its budget.",
+	},
+	"GOV-V-01": {
+		ID:          "GOV-V-01",
+		Name:        "Execution Verification",
+		Layer:       LayerVerification,
+		Summary:     "Verifies that the action executed in the customer_targets egress matches the action approved at the gate; emits a signed reconciliation row with the result.",
+		OWASP:       "LLM06",
+		EUAIAct:     "Art. 14",
+		Remediation: "Investigate the divergence at the agent layer. Persistent divergence trips the control group's circuit breaker per the threshold configured in the agent's policy.",
 	},
 }
 

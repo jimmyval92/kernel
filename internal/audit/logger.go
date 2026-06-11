@@ -101,6 +101,15 @@ type AuditEntry struct {
 	References       []owasp.Reference        `json:"references,omitempty"`
 	DecisionSource   string                   `json:"decision_source,omitempty"`
 	Approver         string                   `json:"approver,omitempty"`
+	// ParentAuditID (Sprint 04, GOV-V-01) — links a child row to a parent
+	// decision. Set on execution_reconciled rows (→ the originating decision)
+	// and, when A2A revives, on delegation rows. Empty for ordinary rows.
+	// CHAINED field: included in CanonicalEntryJSON with omitempty, so the
+	// parent linkage is tamper-evident (relinking a signed reconciliation row
+	// onto a different decision breaks the chain hash). omitempty keeps every
+	// pre-v1 row's canonical form byte-identical — existing chains verify
+	// unchanged. Persisted in audit_events.parent_audit_id (FK → audit_events.id).
+	ParentAuditID string `json:"parent_audit_id,omitempty"`
 	// Rationale (ADR-0002) — structured Decision Rationale persisted into the
 	// audit_events.rationale JSONB column and rendered in the Log Inspector.
 	// Nil for events that carry no rationale (clean ALLOW, system events) and

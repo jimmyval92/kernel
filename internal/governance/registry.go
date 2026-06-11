@@ -110,7 +110,12 @@ var Registry = map[string]Control{
 		Layer:       LayerControl,
 		Summary:     "Enforces rate limits, spend caps, and circuit breakers shared across an agent's control group.",
 		OWASP:       "LLM10",
-		EUAIAct:     "DORA Art. 17",
+		// DORA citation correction (Sprint 04): the GOV-C-01 control's
+		// regulatory anchor is the ICT risk-management framework
+		// (DORA Art. 11), NOT incident reporting (Art. 17). Art. 17 is
+		// the 4-hour incident notification path (separate RTS template /
+		// product). Audit-trail evidence anchors are Arts. 5–16 + Art. 11.
+		EUAIAct:     "DORA Art. 11",
 		Remediation: "Raise the relevant limit on the control group, or investigate why the agent exceeded its budget.",
 	},
 }

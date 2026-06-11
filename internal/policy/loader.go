@@ -88,8 +88,11 @@ type AgentPolicy struct {
 	// into `audit_events.regulatory_anchor` at verdict time so the
 	// regulator-format exports (W2.2-W2.5) can filter audit data by anchor.
 	// Slug vocabulary lives in kernel-docs/marketing/regulatory-identifiers.md
-	// (CPO authors). Examples: `eu-ai-act:art-14`, `dora:art-17`,
+	// (CPO authors). Examples: `eu-ai-act:art-14`, `dora:art-11`,
 	// `fca:consumer-duty:6.2`, `gdpr:art-32`, `aiuc-1:b`.
+	// (Sprint 04: corrected from `dora:art-17` — Art. 17 is incident reporting,
+	//  Art. 11 is the ICT risk-management framework that audit-trail
+	//  evidence sits under.)
 	RegulatoryRefs []string `yaml:"regulatory_refs,omitempty" json:"regulatory_refs,omitempty"`
 }
 

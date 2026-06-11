@@ -299,8 +299,10 @@ func (s *PgAuditStore) List(customerID string) ([]AuditEntry, error) {
 // PostgreSQL `&&` array-overlap operator O(log N).
 //
 // OR semantics rationale: regulator export use case is "give me everything
-// under article 12 OR article 14 OR DORA 17" — auditors want the union, not
+// under article 12 OR article 14 OR DORA 11" — auditors want the union, not
 // the (almost-always-empty) intersection. Locked per Tuesday standup.
+// (Sprint 04: phrasing corrected from "DORA 17" — Art. 17 is incident
+//  reporting; Art. 11 is the ICT risk-management framework anchor.)
 func (s *PgAuditStore) ListWithAnchors(customerID string, anchors []string) ([]AuditEntry, error) {
 	if len(anchors) == 0 {
 		return s.List(customerID)

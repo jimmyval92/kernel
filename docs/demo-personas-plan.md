@@ -167,7 +167,7 @@ Higher-stakes payments agent, larger transaction sizes, AML-shaped policy.
 | Hijack 1 (Scanner) | AWS access key leaked in transfer memo (AKIA…) |
 | Hijack 2 (Intent) | agent calls `get_customer_pii` in payments session (drift) |
 | Hijack 3 (Policy) | $250k transfer attempt → DENY at ceiling |
-| Anchors | eu-ai-act:art-14, dora:art-17, fca:consumer-duty:6.2, aiuc-1:b |
+| Anchors | eu-ai-act:art-14, dora:art-11, fca:consumer-duty:6.2, aiuc-1:b |
 
 This is the persona for the Revolut/Monzo/Klarna meeting. Speaks
 "settlement", "FX rails", "AML pattern."

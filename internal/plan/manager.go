@@ -84,10 +84,10 @@ var allGuardrails = []string{"pii", "secrets", "injection", "code", "exfiltratio
 // move these together (and update manager_test.go's spot-check assertions).
 var Tiers = map[PlanTier]PlanLimits{
 	TierSandbox: {
-		Name:                      "Sandbox",
-		MaxAgents:                 5,
-		MaxActionsPerMonth:        5_000,
-		MaxPoliciesTotal:          15,
+		Name:               "Sandbox",
+		MaxAgents:          5,
+		MaxActionsPerMonth: 5_000,
+		MaxPoliciesTotal:   15,
 		// Bumped 3 → 5 on 2026-05-27. The original value of 3 was too
 		// restrictive for realistic policy shapes — even a basic refund-bot
 		// needs (auto-allow under threshold, escalate above, allow one or
@@ -293,6 +293,22 @@ func (m *Manager) IsEncryptionAllowed(tier PlanTier) bool {
 		return false
 	}
 	return limits.EncryptionEnabled
+}
+
+// IsExecutionVerificationAllowed gates the GOV-V-01 egress reconciliation
+// (execution-verification-v1.md §2). Sandbox: never. Enterprise: always
+// (bundled). Pro: only with the per-customer add-on flag (customerFlagEnabled),
+// which the caller reads per-request off the customer row so an admin override
+// takes effect immediately. Mirrors the IsEncryptionAllowed gate shape.
+func (m *Manager) IsExecutionVerificationAllowed(tier PlanTier, customerFlagEnabled bool) bool {
+	switch NormalizeTier(tier) {
+	case TierEnterprise:
+		return true
+	case TierPro:
+		return customerFlagEnabled
+	default:
+		return false
+	}
 }
 
 // Feature names — kept as constants so handlers and the audit emitter match
@@ -573,4 +589,3 @@ func firstOfNextMonthUTC(now time.Time) time.Time {
 	n := now.UTC()
 	return time.Date(n.Year(), n.Month()+1, 1, 0, 0, 0, 0, time.UTC)
 }
-

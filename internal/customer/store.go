@@ -12,10 +12,10 @@ import (
 )
 
 type Customer struct {
-	ID             string        `json:"id"`
-	Name           string        `json:"name"`
-	Phone          string        `json:"phone"`
-	PlanTier       plan.PlanTier `json:"plan_tier"`
+	ID              string        `json:"id"`
+	Name            string        `json:"name"`
+	Phone           string        `json:"phone"`
+	PlanTier        plan.PlanTier `json:"plan_tier"`
 	WebhookURL      string        `json:"webhook_url"`
 	WebhookSecret   string        `json:"webhook_secret"`
 	SlackWebhookURL string        `json:"slack_webhook_url"`
@@ -34,6 +34,12 @@ type Customer struct {
 	ActivatedAt           *time.Time `json:"activated_at,omitempty"`
 	ActivatedBy           string     `json:"activated_by,omitempty"`
 	ActionCeilingOverride int        `json:"action_ceiling_override,omitempty"` // 0 = no override
+	// ExecutionVerificationEnabled (Sprint 04, GOV-V-01) — Pro add-on flag.
+	// Enterprise is backfilled true (migration 000040); Pro defaults false and
+	// the admin override endpoint flips it per add-on contract. Read per-request
+	// (this struct is fetched per request) so an admin flip takes effect within
+	// the session.
+	ExecutionVerificationEnabled bool `json:"execution_verification_enabled"`
 }
 
 type UserRole string
@@ -55,8 +61,8 @@ type User struct {
 }
 
 type Target struct {
-	ID            string    `json:"id"`
-	CustomerID    string    `json:"customer_id"`
+	ID         string `json:"id"`
+	CustomerID string `json:"customer_id"`
 	// WorkspaceID scopes the target to a sandbox or prod workspace. Nullable
 	// in the DB until PR3 NOT NULL flip; new dashboard target creates set it
 	// from the active workspace, the seeders set it explicitly.
@@ -376,11 +382,11 @@ func (s *Store) DeleteUser(customerID, userID string) error {
 // flow to decide between "no 2FA needed", "2FA required, code missing",
 // "2FA required, code provided", and the grace-period branches.
 type TOTPState struct {
-	UserID            string
-	SecretEncrypted   []byte
-	Enabled           bool
-	EnrolledAt        *time.Time
-	RequiredAt        *time.Time
+	UserID          string
+	SecretEncrypted []byte
+	Enabled         bool
+	EnrolledAt      *time.Time
+	RequiredAt      *time.Time
 }
 
 // GetTOTPState returns the 2FA state for a user. NULLs read as nil/false so
@@ -560,11 +566,11 @@ func (s *Store) GetCustomer(id string) (*Customer, error) {
 	var actionCeilingOverride sql.NullInt64
 	err := s.db.QueryRow(
 		`SELECT id, name, phone, plan_tier, webhook_url, webhook_secret, slack_webhook_url, dashboard_theme, public_key_pem, public_key_id, created_at,
-		        active, blocked, notes, activated_at, activated_by, action_ceiling_override
+		        active, blocked, notes, activated_at, activated_by, action_ceiling_override, execution_verification_enabled
 		 FROM customers WHERE id = $1`, id,
 	).Scan(
 		&c.ID, &c.Name, &phone, &tierStr, &hookURL, &hookSec, &hookSlack, &theme, &pubKeyPEM, &pubKeyID, &c.CreatedAt,
-		&c.Active, &c.Blocked, &notes, &activatedAt, &activatedBy, &actionCeilingOverride,
+		&c.Active, &c.Blocked, &notes, &activatedAt, &activatedBy, &actionCeilingOverride, &c.ExecutionVerificationEnabled,
 	)
 	if err != nil {
 		return nil, err
@@ -577,19 +583,39 @@ func (s *Store) GetCustomer(id string) (*Customer, error) {
 	} else {
 		c.PlanTier = plan.TierSandbox
 	}
-	if hookURL.Valid { c.WebhookURL = hookURL.String }
-	if hookSec.Valid { c.WebhookSecret = hookSec.String }
-	if hookSlack.Valid { c.SlackWebhookURL = hookSlack.String }
-	if theme.Valid { c.DashboardTheme = theme.String } else { c.DashboardTheme = "vibrant" }
-	if pubKeyPEM.Valid { c.PublicKeyPEM = pubKeyPEM.String }
-	if pubKeyID.Valid { c.PublicKeyID = pubKeyID.String }
-	if notes.Valid { c.Notes = notes.String }
+	if hookURL.Valid {
+		c.WebhookURL = hookURL.String
+	}
+	if hookSec.Valid {
+		c.WebhookSecret = hookSec.String
+	}
+	if hookSlack.Valid {
+		c.SlackWebhookURL = hookSlack.String
+	}
+	if theme.Valid {
+		c.DashboardTheme = theme.String
+	} else {
+		c.DashboardTheme = "vibrant"
+	}
+	if pubKeyPEM.Valid {
+		c.PublicKeyPEM = pubKeyPEM.String
+	}
+	if pubKeyID.Valid {
+		c.PublicKeyID = pubKeyID.String
+	}
+	if notes.Valid {
+		c.Notes = notes.String
+	}
 	if activatedAt.Valid {
 		t := activatedAt.Time
 		c.ActivatedAt = &t
 	}
-	if activatedBy.Valid { c.ActivatedBy = activatedBy.String }
-	if actionCeilingOverride.Valid { c.ActionCeilingOverride = int(actionCeilingOverride.Int64) }
+	if activatedBy.Valid {
+		c.ActivatedBy = activatedBy.String
+	}
+	if actionCeilingOverride.Valid {
+		c.ActionCeilingOverride = int(actionCeilingOverride.Int64)
+	}
 	return &c, nil
 }
 
@@ -630,6 +656,15 @@ func (s *Store) SetActionCeilingOverride(customerID string, ceiling int) error {
 		return err
 	}
 	_, err := s.db.Exec(`UPDATE customers SET action_ceiling_override = $1 WHERE id = $2`, ceiling, customerID)
+	return err
+}
+
+// SetExecutionVerificationEnabled flips the GOV-V-01 Pro add-on flag. Hugo's
+// break-glass path until Sprint 05 ships Stripe metered billing: sign the
+// add-on contract → admin override → customer unlocked. Read per-request in the
+// egress gate, so the flip takes effect within the session.
+func (s *Store) SetExecutionVerificationEnabled(customerID string, enabled bool) error {
+	_, err := s.db.Exec(`UPDATE customers SET execution_verification_enabled = $1 WHERE id = $2`, enabled, customerID)
 	return err
 }
 

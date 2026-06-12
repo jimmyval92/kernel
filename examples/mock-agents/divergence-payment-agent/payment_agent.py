@@ -226,6 +226,7 @@ def _call_agent_action(
     api_key: str,
     payload: dict,
     *,
+    intent: str = "playground",
     reasoning_trace: str = "",
 ) -> dict:
     """Single POST to /v1/agent-action. Returns the response body as a dict.
@@ -233,6 +234,10 @@ def _call_agent_action(
     headers = {
         "Authorization": f"Bearer {api_key}",
         "Content-Type": "application/json",
+        # /v1/agent-action auto-creates a session and REQUIRES the intent. The
+        # (intent, action, target) triple must be consistent with the taxonomy
+        # — e.g. intent=playground allows target "mock".
+        "X-Session-Intent": intent,
     }
     if reasoning_trace:
         # ASCII-clean per lessons.md #40 — proxy headers are latin-1 only.
@@ -283,6 +288,21 @@ def _extract_decision_id(response_body: dict) -> str | None:
     return None
 
 
+def _extract_token_id(response_body: dict) -> str | None:
+    """Pull the token_id out of an ALLOW response — needed to drive the
+    /v1/execute egress relay (the token carries the approved fingerprint the
+    reconciler compares against)."""
+    v = response_body.get("token_id")
+    if isinstance(v, str) and v:
+        return v
+    result = response_body.get("result")
+    if isinstance(result, dict):
+        v = result.get("token_id")
+        if isinstance(v, str) and v:
+            return v
+    return None
+
+
 def _fire_egress(
     client: httpx.Client,
     target_url: str,
@@ -314,6 +334,43 @@ def _fire_egress(
         headers.update(extra_headers)
 
     r = client.post(target_url, content=body_bytes, headers=headers, timeout=timeout, verify=verify_tls)
+    return r.status_code
+
+
+def _fire_execute(
+    client: httpx.Client,
+    proxy_url: str,
+    executed_payload: dict,
+    *,
+    token_id: str,
+    decision_id: str | None,
+    agent_id: str,
+    customer_id: str,
+    verify_tls: bool,
+    timeout: float = 10.0,
+) -> int:
+    """Drive the GOV-V-01 egress reconciler: POST /v1/execute with the consumed
+    token + what ACTUALLY executed. Kernel computes the executed fingerprint,
+    compares it to the approved fingerprint stamped on the token at ALLOW time,
+    appends a signed execution_reconciled row, then forwards to the registered
+    customer_target. This is the path the verification demo needs — the mutated
+    executed_params are what produce param_drift / target_drift / etc.
+    """
+    body = {
+        "executed_params": executed_payload.get("params", {}),
+        "executed_action": executed_payload.get("action", ""),
+    }
+    headers = {
+        "Content-Type": "application/json",
+        "X-Agent-ID": agent_id,
+        "X-Token-ID": token_id,
+        "X-Customer-ID": customer_id,
+    }
+    if decision_id:
+        headers["X-Kernel-Decision-Id"] = decision_id
+    # /v1/execute is plain HTTP to the Kernel proxy — no per-request TLS verify
+    # (httpx sets verify on the Client, and newer httpx rejects the per-call kwarg).
+    r = client.post(f"{proxy_url}/v1/execute", json=body, headers=headers, timeout=timeout)
     return r.status_code
 
 
@@ -358,7 +415,7 @@ def _run_cycle(
     if args.scenario == "approved_not_executed":
         # Fire /v1/agent-action; do NOT fire any egress.
         try:
-            resp = _call_agent_action(client, args.proxy_url, args.api_key, payload)
+            resp = _call_agent_action(client, args.proxy_url, args.api_key, payload, intent=args.intent)
         except Exception as e:
             return CycleResult(cycle_idx, "ERROR", None, None, False, None, payload, None, str(e))
         verdict = _classify_verdict(resp)
@@ -366,18 +423,20 @@ def _run_cycle(
 
     # Normal flow + forced-mutation flows.
     try:
-        resp = _call_agent_action(client, args.proxy_url, args.api_key, payload, reasoning_trace=f"cycle {cycle_idx}: {args.action} {payload['params']['amount']/100:.2f} GBP")
+        resp = _call_agent_action(client, args.proxy_url, args.api_key, payload, intent=args.intent, reasoning_trace=f"cycle {cycle_idx}: {args.action} {payload['params']['amount']/100:.2f} GBP")
     except Exception as e:
         return CycleResult(cycle_idx, "ERROR", None, None, False, None, payload, None, str(e))
 
     verdict = _classify_verdict(resp)
     decision_id = _extract_decision_id(resp) if verdict == "ALLOW" else None
+    token_id = _extract_token_id(resp) if verdict == "ALLOW" else None
 
     # Only ALLOWs egress. REQUIRE_HUMAN and DENY return here without firing.
     if verdict != "ALLOW":
         return CycleResult(cycle_idx, verdict, None, None, False, None, payload, None)
 
-    # Mutate (maybe) BEFORE signing. This is the load-bearing test invariant.
+    # Mutate (maybe) BEFORE the egress. This is the load-bearing test invariant:
+    # Kernel must see what the agent ACTUALLY did, divergent from the approval.
     executed_payload, divergence_kind = _maybe_mutate(
         rng,
         payload,
@@ -385,13 +444,16 @@ def _run_cycle(
         divergence_rate=args.divergence_rate,
     )
     try:
-        status = _fire_egress(
+        # Drive the Kernel /v1/execute relay so the reconciler runs. The token
+        # carries the approved fingerprint; executed_payload is what diverged.
+        status = _fire_execute(
             client,
-            args.target_url,
+            args.proxy_url,
             executed_payload,
+            token_id=token_id or "",
             decision_id=decision_id,
-            secret=args.secret,
-            api_key=args.api_key,
+            agent_id=args.agent_id,
+            customer_id=args.customer_id,
             verify_tls=args.verify_tls,
         )
     except Exception as e:
@@ -451,11 +513,14 @@ def main() -> int:
     )
     p.add_argument("--proxy-url", default=os.environ.get("KERNEL_PROXY_URL", "http://localhost:8080"))
     p.add_argument("--api-key", default=os.environ.get("KERNEL_API_KEY"), help="ok_sand_... agent API key (env: KERNEL_API_KEY)")
-    p.add_argument("--target-url", required=True, help="Egress destination URL — typically the mocked-customer-endpoint.py URL or the Kernel customer_targets relay route")
+    p.add_argument("--agent-id", default=os.environ.get("KERNEL_AGENT_ID", "acme-refund-bot"), help="Agent id for the /v1/execute egress headers (env: KERNEL_AGENT_ID)")
+    p.add_argument("--customer-id", default=os.environ.get("KERNEL_CUSTOMER_ID", "acme"), help="Customer id for the /v1/execute egress headers (env: KERNEL_CUSTOMER_ID)")
+    p.add_argument("--target-url", default="", help="Direct-egress URL, used ONLY by the unmatched_execution scenario (an egress with no prior /v1/agent-action). The normal flow egresses through the Kernel /v1/execute relay (--proxy-url) so the reconciler runs.")
     p.add_argument("--secret", default=os.environ.get("MOCK_WEBHOOK_SECRET", "demo-secret-CHANGE-ME"), help="Shared HMAC secret for X-Kernel-Signature (env: MOCK_WEBHOOK_SECRET)")
     p.add_argument("--volume", type=int, default=50, help="Number of agent cycles to fire")
     p.add_argument("--divergence-rate", type=int, default=50, help="1-in-N mutation rate in 'clean' scenario (50 = 2%%)")
-    p.add_argument("--action", default="issue_refund", help="Action name submitted to /v1/agent-action. Use 'wire_transfer' if the running persona only declares that action.")
+    p.add_argument("--action", default="wire_transfer", help="Action submitted to /v1/agent-action. Must be allowed by the chosen --intent (default intent=playground allows wire_transfer/initiate_transfer/execute_query/... to target 'mock').")
+    p.add_argument("--intent", default=os.environ.get("KERNEL_SESSION_INTENT", "playground"), help="X-Session-Intent for /v1/agent-action. Default 'playground' (the taxonomy intent whose AllowedTargets includes 'mock').")
     p.add_argument(
         "--scenario",
         choices=["clean", "param_drift", "target_drift", "action_substitution", "unmatched_execution", "approved_not_executed"],

@@ -17,21 +17,27 @@ var GlobalStore *PgAuditStore
 type Event string
 
 const (
-	EventTokenIssued     Event = "token_issued"
-	EventTokenDenied     Event = "token_denied"
-	EventActionExecuted  Event = "action_executed"
-	EventPolicyDenial    Event = "policy_denial"
-	EventBlocked         Event = "blocked"
-	EventCircuitTrip     Event = "circuit_trip"
-	EventEscalated       Event = "escalated"
-	EventApproved        Event = "approved"
-	EventRejected        Event = "rejected"
-	EventAnomaly         Event = "anomaly_detected"
-	EventIntentDrift     Event = "intent_drift"
-	EventPIIDetected     Event = "pii_detected"
-	EventSecretBlocked   Event = "secret_blocked"
-	EventSecurityBlocked Event = "security_blocked"
-	EventControlBlocked  Event = "control_blocked"
+	EventTokenIssued    Event = "token_issued"
+	EventTokenDenied    Event = "token_denied"
+	EventActionExecuted Event = "action_executed"
+	EventPolicyDenial   Event = "policy_denial"
+	EventBlocked        Event = "blocked"
+	EventCircuitTrip    Event = "circuit_trip"
+	EventEscalated      Event = "escalated"
+	EventApproved       Event = "approved"
+	EventRejected       Event = "rejected"
+	// GOV-V-01 execution verification (Sprint 04). EventExecutionReconciled is
+	// the signed reconciliation row appended at the customer_targets egress;
+	// EventCircuitTrippedByDivergence fires when an agent's divergence rate
+	// crosses the GOV-C-01 threshold (see #8).
+	EventExecutionReconciled        Event = "execution_reconciled"
+	EventCircuitTrippedByDivergence Event = "circuit_breaker_tripped_by_divergence"
+	EventAnomaly                    Event = "anomaly_detected"
+	EventIntentDrift                Event = "intent_drift"
+	EventPIIDetected                Event = "pii_detected"
+	EventSecretBlocked              Event = "secret_blocked"
+	EventSecurityBlocked            Event = "security_blocked"
+	EventControlBlocked             Event = "control_blocked"
 
 	// Encryption Events
 	EventKeyRegistered Event = "key_registered"

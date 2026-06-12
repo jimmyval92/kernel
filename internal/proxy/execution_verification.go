@@ -63,6 +63,24 @@ func (h *ProxyHandler) reconcileExecution(agentID, customerID string, sc token.S
 		Result:         resultJSON,
 		Rationale:      &rationale,
 	})
+
+	// GOV-V-01 §1.7 — feed the divergence into GOV-C-01. Every non-match
+	// increments the per-agent divergence counter; crossing the threshold trips
+	// the breaker so subsequent actions are denied. Deterministic loop closure.
+	if result != "match" {
+		if justTripped := h.CircuitManager.GetBreaker(agentID).RecordDivergence(); justTripped {
+			audit.Log(audit.AuditEntry{
+				Event:          audit.EventCircuitTrippedByDivergence,
+				DecisionSource: "circuit_breaker_divergence",
+				ChainID:        sc.ChainID,
+				AgentID:        agentID,
+				CustomerID:     customerID,
+				Action:         sc.Action,
+				Result:         fmt.Sprintf("divergence rate threshold reached; circuit opened (last result: %s)", result),
+				Tags:           []string{"circuit_breaker", "divergence"},
+			})
+		}
+	}
 	return result
 }
 

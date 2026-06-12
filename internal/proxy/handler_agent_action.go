@@ -293,11 +293,20 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 	breaker := h.CircuitManager.GetBreaker(agent.ID)
 
-	// Circuit Breaker (error threshold + short-term velocity)
+	// Circuit Breaker (error threshold + short-term velocity + GOV-V-01
+	// execution-divergence rate).
 	if ok, msg := breaker.Check(); !ok {
 		// ADR-0002 — circuit breaker is a control-group control (GOV-C-01).
 		cbRationale := governance.ControlGroupBlock(req.Action, msg)
-		audit.Log(audit.AuditEntry{Event: audit.EventCircuitTrip, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, Result: msg, Rationale: &cbRationale})
+		// Attribute the denial: a divergence-tripped breaker carries
+		// decision_source=circuit_breaker_divergence so an auditor (and the
+		// GOV-V-01 acceptance bar) can tell loop-closure denials apart from
+		// error/spend trips.
+		decisionSource := ""
+		if breaker.TrippedBy() == "circuit_breaker_divergence" {
+			decisionSource = "circuit_breaker_divergence"
+		}
+		audit.Log(audit.AuditEntry{Event: audit.EventCircuitTrip, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors, DecisionSource: decisionSource, Result: msg, Rationale: &cbRationale})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable) // Circuit open
 		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: msg})

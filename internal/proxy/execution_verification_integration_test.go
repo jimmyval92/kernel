@@ -94,6 +94,26 @@ func TestExecutionVerification_CatchesParamDriftEndToEnd(t *testing.T) {
 	if bad != -1 {
 		t.Fatalf("chain broken at seq %d after reconciliation row landed", bad)
 	}
+
+	// 5. Read-path contract: the audit API exposes parent_audit_id, so the
+	// dashboard can attach the reconciliation row to its decision. Regression
+	// guard for the read-path gap (the SELECTs didn't carry parent_audit_id).
+	entries, err := e.built.AuditStore.List("ev-paramdrift")
+	if err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	var sawReconciled bool
+	for _, en := range entries {
+		if en.Event == "execution_reconciled" {
+			sawReconciled = true
+			if en.ParentAuditID != decisionID {
+				t.Fatalf("read path: execution_reconciled ParentAuditID=%q, want decision_id %q (dashboard links on this)", en.ParentAuditID, decisionID)
+			}
+		}
+	}
+	if !sawReconciled {
+		t.Fatal("read path: List returned no execution_reconciled entry")
+	}
 }
 
 // Sandbox is never allowed the feature: an execute with executed_params runs the

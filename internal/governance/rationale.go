@@ -143,3 +143,28 @@ func Allowed() Rationale {
 		Summary: "All governance layers (authentication, guardrails, control group, policy) cleared. The action was authorised and executed.",
 	}
 }
+
+// ExecutionVerification builds the rationale for a GOV-V-01 reconciliation row
+// (event=execution_reconciled, Sprint 04). `result` is one of the six divergence
+// types (match / param_drift / target_drift / action_substitution /
+// unmatched_execution / approved_not_executed); `summary` is the human-readable
+// divergence description (e.g. "approved amount 1000, executed amount 1500").
+//
+// Verdict is MATCH or DIVERGENCE — descriptive for the Log Inspector. These are
+// NOT gate verdicts (the action already executed; reconciliation records, it
+// does not block), and reconciliation rows are keyed by event, never counted in
+// the ALLOW/DENY KPIs. The canonical result + both fingerprint hexes + quality +
+// source are stored in the audit row's result_json by the reconciler.
+func ExecutionVerification(result, summary string) Rationale {
+	c, _ := Get("GOV-V-01")
+	verdict := "MATCH"
+	if result != "match" {
+		verdict = "DIVERGENCE"
+	}
+	r := fromControl(c, verdict)
+	r.MatchedField = "executed_params"
+	if summary != "" {
+		r.Summary = summary
+	}
+	return r
+}

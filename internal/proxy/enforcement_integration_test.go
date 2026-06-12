@@ -6,8 +6,8 @@
 // shape of the error envelope that customers' SDKs will catch on, and
 // verifies the handler wiring per pricing spec §2.8 acceptance criteria.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -79,6 +79,7 @@ func setupEnv(t *testing.T) *envTest {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/agent-action", built.Handler.HandleAgentAction)
+	mux.HandleFunc("/v1/execute", built.Handler.HandleExecution) // GOV-V-01 egress reconciler
 	proxySrv := httptest.NewServer(mux)
 
 	return &envTest{db: db, built: built, mockSrv: mockSrv, proxySrv: proxySrv}

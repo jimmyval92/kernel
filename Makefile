@@ -936,10 +936,11 @@ hugo-pitch:
 	@echo "═══════════════════════════════════════════════════════════════════"
 	@echo ""
 	@echo "  Maps to Hugo's GTM brief:"
-	@echo "    #1 Closing the loop          → Execution Confirmation API (Fri ship)"
+	@echo "    #1 Closing the loop          → Execution Verification (Kernel verifies"
+	@echo "                                   executed-vs-approved; chain-of-custody, not telemetry)"
 	@echo "    #2 Human-over-the-loop       → Decisions + HITL approval"
 	@echo "    #3 Multi-agent (A2A)         → deferred (not in this demo)"
-	@echo "    #4 Underwriting telemetry    → Tamper-detect + underwriter export (Thu)"
+	@echo "    #4 Underwriting telemetry    → Tamper-detect + underwriter export"
 	@echo "    #5 Confirm-and-amplify       → param caps + velocity + encryption"
 	@echo ""
 	@if [ ! -f $(DEMO_API_KEY_FILE) ]; then \

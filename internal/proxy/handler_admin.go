@@ -123,9 +123,9 @@ func (h *ProxyHandler) HandleAdminActivate(w http.ResponseWriter, r *http.Reques
 
 	// Sprint 03 §4 — emit customer.activated.
 	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerActivated, map[string]interface{}{
-		"customer_id":   customerID,
-		"activated_by":  admin,
-		"activated_at":  time.Now().UTC().Format(time.RFC3339),
+		"customer_id":  customerID,
+		"activated_by": admin,
+		"activated_at": time.Now().UTC().Format(time.RFC3339),
 	})
 
 	// Admin activate is intentionally PURE — it ONLY flips active=true. No
@@ -142,6 +142,61 @@ func (h *ProxyHandler) HandleAdminActivate(w http.ResponseWriter, r *http.Reques
 		"status":      "activated",
 		"customer_id": customerID,
 		"by":          admin,
+	})
+}
+
+// HandleAdminExecVerify — POST /api/admin/customers/{id}/exec-verify
+//
+// Flips the GOV-V-01 execution-verification add-on flag. Body: {"enabled": bool}.
+// Hugo's break-glass path until Sprint 05 ships Stripe metered billing: sign the
+// Pro add-on contract → flip the flag → customer's egress reconciliation
+// unlocks within the session (the gate reads the flag per-request). Same
+// KERNEL_ADMIN_EMAILS allowlist + audit pattern as action_ceiling_override.
+func (h *ProxyHandler) HandleAdminExecVerify(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	admin, ok := h.requireAdmin(w, r)
+	if !ok {
+		return
+	}
+	customerID := adminTargetCustomerID(r)
+	if customerID == "" {
+		http.Error(w, "Customer ID required in URL", http.StatusBadRequest)
+		return
+	}
+	if _, err := h.CustomerStore.GetCustomer(customerID); err != nil {
+		http.Error(w, "Customer not found: "+customerID, http.StatusNotFound)
+		return
+	}
+	var body struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "Bad request: expected {\"enabled\": true|false}", http.StatusBadRequest)
+		return
+	}
+	if err := h.CustomerStore.SetExecutionVerificationEnabled(customerID, body.Enabled); err != nil {
+		http.Error(w, "Failed to set execution verification flag: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	audit.Log(audit.AuditEntry{
+		Event:          audit.EventControlUpdate,
+		CustomerID:     customerID,
+		Action:         "admin_exec_verify",
+		Result:         fmt.Sprintf("execution_verification_enabled=%t for customer %s by %s", body.Enabled, customerID, admin),
+		DecisionSource: "admin",
+		Approver:       admin,
+		Tags:           []string{"admin", "execution_verification"},
+	})
+	slog.Info("admin set execution verification", "customer_id", customerID, "enabled", body.Enabled, "admin", admin)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"status":                         "ok",
+		"customer_id":                    customerID,
+		"execution_verification_enabled": body.Enabled,
+		"by":                             admin,
 	})
 }
 

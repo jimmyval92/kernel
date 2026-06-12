@@ -248,6 +248,8 @@ func main() {
 			pHandler.HandleAdminBlock(w, r)
 		case strings.HasSuffix(r.URL.Path, "/ceiling"):
 			pHandler.HandleAdminCeilingOverride(w, r)
+		case strings.HasSuffix(r.URL.Path, "/exec-verify"):
+			pHandler.HandleAdminExecVerify(w, r)
 		default:
 			http.NotFound(w, r)
 		}

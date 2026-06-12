@@ -196,20 +196,20 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		audit.Log(audit.AuditEntry{
 			Event:      audit.EventSecretBlocked,
 			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID,
-			ChainID:    chainID,
-			AgentID:    agent.ID,
-			Action:     req.Action,
-			Result:     fmt.Sprintf("%d secrets detected", len(secrets)),
-			Tags:       []string{"suspicious"},
+			ChainID: chainID,
+			AgentID: agent.ID,
+			Action:  req.Action,
+			Result:  fmt.Sprintf("%d secrets detected", len(secrets)),
+			Tags:    []string{"suspicious"},
 		})
 		audit.Log(audit.AuditEntry{
 			Event:      "anomaly_detected",
 			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID,
-			ChainID:    chainID,
-			AgentID:    agent.ID,
-			Action:     req.Action,
-			Result:     "severity: HIGH, reason: Attempt to exfiltrate recognised secrets",
-			Tags:       []string{"suspicious"},
+			ChainID: chainID,
+			AgentID: agent.ID,
+			Action:  req.Action,
+			Result:  "severity: HIGH, reason: Attempt to exfiltrate recognised secrets",
+			Tags:    []string{"suspicious"},
 		})
 		http.Error(w, "Request Blocked: Highly sensitive credential detected in parameters", http.StatusForbidden)
 		return
@@ -219,11 +219,11 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		audit.Log(audit.AuditEntry{
 			Event:      audit.EventBlocked,
 			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID,
-			ChainID:    chainID,
-			AgentID:    agent.ID,
-			Action:     req.Action,
-			Result:     "severity: HIGH, reason: Prompt injection/jailbreak attempt detected",
-			Tags:       []string{"suspicious", "injection"},
+			ChainID: chainID,
+			AgentID: agent.ID,
+			Action:  req.Action,
+			Result:  "severity: HIGH, reason: Prompt injection/jailbreak attempt detected",
+			Tags:    []string{"suspicious", "injection"},
 		})
 		http.Error(w, "Security violation: Unauthorized instruction override detected (OWASP LLM01)", http.StatusForbidden)
 		return
@@ -233,11 +233,11 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		audit.Log(audit.AuditEntry{
 			Event:      audit.EventPIIDetected,
 			CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID,
-			ChainID:    chainID,
-			AgentID:    agent.ID,
-			Action:     req.Action,
-			Result:     fmt.Sprintf("%d PII fields detected", len(piis)),
-			Tags:       []string{"pii_leak"},
+			ChainID: chainID,
+			AgentID: agent.ID,
+			Action:  req.Action,
+			Result:  fmt.Sprintf("%d PII fields detected", len(piis)),
+			Tags:    []string{"pii_leak"},
 		})
 		http.Error(w, "Request Blocked: Sensitive PII detected in request parameters", http.StatusForbidden)
 		return
@@ -445,6 +445,51 @@ func (h *ProxyHandler) HandleExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// GOV-V-01 — optional execution verification. The agent may POST what it
+	// ACTUALLY executed; Kernel reconciles it against the approved fingerprint
+	// stamped on the token at ALLOW time and appends a signed
+	// execution_reconciled row. Absent executed_params → legacy behaviour
+	// (forward the approved scope, no reconciliation).
+	var execReq ExecuteRequest
+	if body, _ := io.ReadAll(r.Body); len(body) > 0 {
+		_ = json.Unmarshal(body, &execReq)
+	}
+	verifying := execReq.ExecutedParams != nil
+	if verifying {
+		// Feature gate (§2): Sandbox never, Pro requires the add-on flag,
+		// Enterprise bundled. Read per-request off the customer row so an admin
+		// override takes effect immediately. Gate off → silent: skip
+		// reconciliation entirely (no fingerprint overhead), fall back to legacy
+		// forwarding of the approved scope.
+		cust, custErr := h.CustomerStore.GetCustomer(customerID)
+		if custErr != nil || !h.PlanManager.IsExecutionVerificationAllowed(cust.PlanTier, cust.ExecutionVerificationEnabled) {
+			slog.Debug("execution verification not enabled for customer; skipping reconciliation", "customer_id", customerID)
+			verifying = false
+		} else {
+			// Cross-tenant guard (§3): if the agent stamps an X-Kernel-Decision-Id,
+			// it MUST belong to this customer. A smuggled decision_id pointing at
+			// another tenant's decision is rejected 403 + audited against the
+			// ATTEMPTING customer — never reconciled. Absent header → reconcile
+			// against the token's own (inherently same-tenant) decision.
+			if claimed := r.Header.Get("X-Kernel-Decision-Id"); claimed != "" {
+				if _, ok := h.decisionBelongsToCustomer(claimed, customerID); !ok {
+					audit.Log(audit.AuditEntry{
+						Event:      audit.EventCrossTenantRejected,
+						ChainID:    tok.Scope.ChainID,
+						AgentID:    agentID,
+						CustomerID: customerID,
+						Action:     tok.Scope.Action,
+						Result:     "execution verification: X-Kernel-Decision-Id not owned by this customer",
+						Tags:       []string{"cross_tenant"},
+					})
+					http.Error(w, "Decision not found for this customer", http.StatusForbidden)
+					return
+				}
+			}
+			h.reconcileExecution(agentID, customerID, tok.Scope, execReq.ExecutedParams, execReq.ExecutedAction)
+		}
+	}
+
 	// 2. HTTP POST to Webhook
 	resolved, resolveErr := h.resolveTarget(customerID, tok.Scope.Target)
 	if resolveErr != nil {
@@ -453,7 +498,16 @@ func (h *ProxyHandler) HandleExecution(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	payload, _ := json.Marshal(tok.Scope)
+	// Forward what actually executed (the verified payload) when present;
+	// otherwise the approved scope (legacy behaviour).
+	fwdScope := tok.Scope
+	if verifying {
+		fwdScope.Params = execReq.ExecutedParams
+		if execReq.ExecutedAction != "" {
+			fwdScope.Action = execReq.ExecutedAction
+		}
+	}
+	payload, _ := json.Marshal(fwdScope)
 	webhookCtx, webhookCancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer webhookCancel()
 	resp, err := h.fireWebhook(webhookCtx, resolved, payload)

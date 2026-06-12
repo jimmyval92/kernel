@@ -283,6 +283,16 @@ func CanonicalEntryJSON(e AuditEntry) ([]byte, error) {
 	if len(e.RegulatoryAnchor) > 0 {
 		m["regulatory_anchor"] = e.RegulatoryAnchor
 	}
+	// parent_audit_id (Sprint 04, GOV-V-01) is included with omitempty
+	// semantics: present in the canonical form ONLY when set, so the parent
+	// linkage of an execution_reconciled row is tamper-evident, while every
+	// pre-v1 / ordinary row (empty parent) canonicalises byte-identically and
+	// its existing chain hash verifies unchanged. Do NOT make this
+	// unconditional — that would change the canonical form of every historical
+	// row and break verification of all existing chains.
+	if e.ParentAuditID != "" {
+		m["parent_audit_id"] = e.ParentAuditID
+	}
 	return json.Marshal(m)
 }
 
@@ -324,7 +334,7 @@ func (c *ChainComputer) SigningKeyFingerprint() (string, error) {
 // verification on a background goroutine and return an "in flight" status.
 func (c *ChainComputer) VerifyChain(db *sql.DB, customerID string) (firstBadSeq int64, err error) {
 	rows, err := db.Query(`
-		SELECT chain_seq, chain_hash, entry_signature, id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, decision_source, approver, regulatory_anchor, created_at
+		SELECT chain_seq, chain_hash, entry_signature, id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, decision_source, approver, regulatory_anchor, created_at, parent_audit_id
 		FROM audit_events
 		WHERE customer_id = $1 AND chain_seq IS NOT NULL
 		ORDER BY chain_seq ASC
@@ -345,21 +355,22 @@ func (c *ChainComputer) VerifyChain(db *sql.DB, customerID string) (firstBadSeq 
 
 	for rows.Next() {
 		var (
-			seq                      int64
-			storedHash, storedSig    []byte
+			seq                        int64
+			storedHash, storedSig      []byte
 			id, agentID, event, action string
-			workspaceID, chainID     sql.NullString
-			amount                   sql.NullFloat64
-			currency, reasoningTrace sql.NullString
-			resultJson, tagsJson     []byte
-			decisionSource, approver sql.NullString
-			regAnchor                pq.StringArray
-			createdAt                time.Time
+			workspaceID, chainID       sql.NullString
+			amount                     sql.NullFloat64
+			currency, reasoningTrace   sql.NullString
+			resultJson, tagsJson       []byte
+			decisionSource, approver   sql.NullString
+			regAnchor                  pq.StringArray
+			createdAt                  time.Time
+			parentAuditID              sql.NullString
 		)
 		if err := rows.Scan(
 			&seq, &storedHash, &storedSig, &id, &workspaceID, &chainID, &agentID,
 			&event, &action, &amount, &currency, &reasoningTrace, &resultJson,
-			&tagsJson, &decisionSource, &approver, &regAnchor, &createdAt,
+			&tagsJson, &decisionSource, &approver, &regAnchor, &createdAt, &parentAuditID,
 		); err != nil {
 			return -1, fmt.Errorf("audit chain: scan row: %w", err)
 		}
@@ -402,6 +413,13 @@ func (c *ChainComputer) VerifyChain(db *sql.DB, customerID string) (firstBadSeq 
 		}
 		if approver.Valid {
 			e.Approver = approver.String
+		}
+		// parent_audit_id participates in the canonical form with omitempty
+		// (see CanonicalEntryJSON) — reconstruct it so reconciliation rows
+		// re-hash identically. Empty for ordinary rows, so their canonical
+		// form is unchanged.
+		if parentAuditID.Valid {
+			e.ParentAuditID = parentAuditID.String
 		}
 		e.RegulatoryAnchor = []string(regAnchor)
 		if len(resultJson) > 0 {

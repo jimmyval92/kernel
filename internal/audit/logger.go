@@ -17,21 +17,32 @@ var GlobalStore *PgAuditStore
 type Event string
 
 const (
-	EventTokenIssued     Event = "token_issued"
-	EventTokenDenied     Event = "token_denied"
-	EventActionExecuted  Event = "action_executed"
-	EventPolicyDenial    Event = "policy_denial"
-	EventBlocked         Event = "blocked"
-	EventCircuitTrip     Event = "circuit_trip"
-	EventEscalated       Event = "escalated"
-	EventApproved        Event = "approved"
-	EventRejected        Event = "rejected"
-	EventAnomaly         Event = "anomaly_detected"
-	EventIntentDrift     Event = "intent_drift"
-	EventPIIDetected     Event = "pii_detected"
-	EventSecretBlocked   Event = "secret_blocked"
-	EventSecurityBlocked Event = "security_blocked"
-	EventControlBlocked  Event = "control_blocked"
+	EventTokenIssued    Event = "token_issued"
+	EventTokenDenied    Event = "token_denied"
+	EventActionExecuted Event = "action_executed"
+	EventPolicyDenial   Event = "policy_denial"
+	EventBlocked        Event = "blocked"
+	EventCircuitTrip    Event = "circuit_trip"
+	EventEscalated      Event = "escalated"
+	EventApproved       Event = "approved"
+	EventRejected       Event = "rejected"
+	// GOV-V-01 execution verification (Sprint 04). EventExecutionReconciled is
+	// the signed reconciliation row appended at the customer_targets egress;
+	// EventCircuitTrippedByDivergence fires when an agent's divergence rate
+	// crosses the GOV-C-01 threshold (see #8).
+	EventExecutionReconciled        Event = "execution_reconciled"
+	EventCircuitTrippedByDivergence Event = "circuit_breaker_tripped_by_divergence"
+	// EventCrossTenantRejected fires when a request references a decision_id
+	// that doesn't belong to the authenticated customer (execution-verification
+	// §3). Shared cross-tenant boundary reused by A2A when it revives — hence
+	// the value the spec pins for grep/test stability.
+	EventCrossTenantRejected Event = "a2a_cross_tenant_rejected"
+	EventAnomaly             Event = "anomaly_detected"
+	EventIntentDrift         Event = "intent_drift"
+	EventPIIDetected         Event = "pii_detected"
+	EventSecretBlocked       Event = "secret_blocked"
+	EventSecurityBlocked     Event = "security_blocked"
+	EventControlBlocked      Event = "control_blocked"
 
 	// Encryption Events
 	EventKeyRegistered Event = "key_registered"
@@ -101,6 +112,15 @@ type AuditEntry struct {
 	References       []owasp.Reference        `json:"references,omitempty"`
 	DecisionSource   string                   `json:"decision_source,omitempty"`
 	Approver         string                   `json:"approver,omitempty"`
+	// ParentAuditID (Sprint 04, GOV-V-01) — links a child row to a parent
+	// decision. Set on execution_reconciled rows (→ the originating decision)
+	// and, when A2A revives, on delegation rows. Empty for ordinary rows.
+	// CHAINED field: included in CanonicalEntryJSON with omitempty, so the
+	// parent linkage is tamper-evident (relinking a signed reconciliation row
+	// onto a different decision breaks the chain hash). omitempty keeps every
+	// pre-v1 row's canonical form byte-identical — existing chains verify
+	// unchanged. Persisted in audit_events.parent_audit_id (FK → audit_events.id).
+	ParentAuditID string `json:"parent_audit_id,omitempty"`
 	// Rationale (ADR-0002) — structured Decision Rationale persisted into the
 	// audit_events.rationale JSONB column and rendered in the Log Inspector.
 	// Nil for events that carry no rationale (clean ALLOW, system events) and
@@ -113,6 +133,17 @@ type AuditEntry struct {
 	// events, and legacy rows. DERIVED field: like Rationale, excluded from the
 	// hash chain's canonical form (chain.go CanonicalEntryJSON).
 	Context *actioncontext.Context `json:"context,omitempty"`
+	// ApprovedFingerprint + FingerprintInputs (Sprint 04, GOV-V-01) — set on the
+	// ALLOW decision row. ApprovedFingerprint is the SHA-256 over the approved
+	// material params (BYTEA); FingerprintInputs is the canonical material JSON
+	// it was taken over (JSONB). The egress reconciler compares the executed
+	// fingerprint against ApprovedFingerprint. Empty for non-decision rows and
+	// for decisions outside the execution-verification feature. DERIVED fields:
+	// excluded from the chain canonical form — the underlying material params
+	// (amount/currency) are already chained, and the reconciliation row that
+	// carries both fingerprint hexes is itself chain-signed.
+	ApprovedFingerprint []byte `json:"approved_fingerprint,omitempty"`
+	FingerprintInputs   []byte `json:"fingerprint_inputs,omitempty"`
 }
 
 type AuditStore interface {
@@ -122,7 +153,19 @@ type AuditStore interface {
 }
 
 func Log(entry AuditEntry) {
-	entry.ID = uuid.New().String()
+	LogReturningID(entry)
+}
+
+// LogReturningID is Log() that returns the audit-event id of the row it wrote.
+// Used where a caller needs the id afterwards — e.g. the ALLOW decision row's
+// id is returned to the customer as decision_id and stamped on the issued token
+// so the egress reconciler can link the execution_reconciled row back to it.
+// A pre-set entry.ID is preserved (not overwritten), so a caller may choose the
+// id in advance; empty → a fresh uuid.
+func LogReturningID(entry AuditEntry) string {
+	if entry.ID == "" {
+		entry.ID = uuid.New().String()
+	}
 	entry.Timestamp = time.Now().Format(time.RFC3339)
 	slog.Info("audit.event", "event", entry.Event, "source", entry.DecisionSource, "approver", entry.Approver, "agent_id", entry.AgentID)
 
@@ -145,6 +188,7 @@ func Log(entry AuditEntry) {
 	}
 
 	GlobalStreamer.Broadcast(entry)
+	return entry.ID
 }
 
 func GetByID(id string) (AuditEntry, bool) {

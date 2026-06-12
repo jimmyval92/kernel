@@ -132,3 +132,24 @@
   principle**: dual-strategy dispatch needs a published routing matrix or
   one strategy will silently absorb cases the other strategy was supposed
   to handle.
+
+- **Multiple agents in ONE shared git checkout WILL collide — serialize, or use
+  worktrees.** Discovered 2026-06-12 when PSE (execution verification) + Demo Eng
+  (mock agents) ran in parallel in the same working directory for the first time.
+  Git has one HEAD/branch/index per working directory, so Demo Eng's
+  `git checkout feat/sprint-04-mock-agents` moved the WHOLE tree off PSE's branch
+  and stashed PSE's uncommitted work. Nothing was lost (git never loses
+  *committed* work, and the stash held the rest — recovered cleanly), but it
+  burned a chunk of time and spooked Jimmy, who'd seen the same class of
+  uncommitted/untracked churn before. It "rarely happened" earlier only because
+  work was effectively serial. **Why**: it's structural, not carelessness — two
+  agents + one tree = whoever switches branches yanks the tree out from under the
+  other. **How to apply**: (1) DEFAULT — serialize kernel-repo work: one agent in
+  the tree at a time; finish → commit + push → "tree free" → next agent. Frontend
+  (separate `kernel-dashboard` repo) parallelizes freely. (2) Commit early/often
+  to your feature branch — never leave uncommitted/untracked work across a
+  handoff (see the stash-leakage lesson — prefer committing WIP to a branch over
+  stashing). (3) If parallel is truly required, give each agent its own
+  `git worktree add ../kernel-<lane> <branch>` — isolated working dir, same repo,
+  no checkout ever moves another agent's tree. (4) `.gitignore` build junk
+  (`__pycache__/`, `*.pyc`) so it stops floating as untracked noise.

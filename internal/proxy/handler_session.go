@@ -456,6 +456,26 @@ func (h *ProxyHandler) HandleExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	verifying := execReq.ExecutedParams != nil
 	if verifying {
+		// Cross-tenant guard (§3): if the agent stamps an X-Kernel-Decision-Id,
+		// it MUST belong to this customer. A smuggled decision_id pointing at
+		// another tenant's decision is rejected 403 + audited against the
+		// ATTEMPTING customer — never reconciled. Absent header → reconcile
+		// against the token's own (inherently same-tenant) decision.
+		if claimed := r.Header.Get("X-Kernel-Decision-Id"); claimed != "" {
+			if _, ok := h.decisionBelongsToCustomer(claimed, customerID); !ok {
+				audit.Log(audit.AuditEntry{
+					Event:      audit.EventCrossTenantRejected,
+					ChainID:    tok.Scope.ChainID,
+					AgentID:    agentID,
+					CustomerID: customerID,
+					Action:     tok.Scope.Action,
+					Result:     "execution verification: X-Kernel-Decision-Id not owned by this customer",
+					Tags:       []string{"cross_tenant"},
+				})
+				http.Error(w, "Decision not found for this customer", http.StatusForbidden)
+				return
+			}
+		}
 		h.reconcileExecution(agentID, customerID, tok.Scope, execReq.ExecutedParams, execReq.ExecutedAction)
 	}
 

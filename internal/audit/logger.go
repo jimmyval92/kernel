@@ -32,12 +32,17 @@ const (
 	// crosses the GOV-C-01 threshold (see #8).
 	EventExecutionReconciled        Event = "execution_reconciled"
 	EventCircuitTrippedByDivergence Event = "circuit_breaker_tripped_by_divergence"
-	EventAnomaly                    Event = "anomaly_detected"
-	EventIntentDrift                Event = "intent_drift"
-	EventPIIDetected                Event = "pii_detected"
-	EventSecretBlocked              Event = "secret_blocked"
-	EventSecurityBlocked            Event = "security_blocked"
-	EventControlBlocked             Event = "control_blocked"
+	// EventCrossTenantRejected fires when a request references a decision_id
+	// that doesn't belong to the authenticated customer (execution-verification
+	// §3). Shared cross-tenant boundary reused by A2A when it revives — hence
+	// the value the spec pins for grep/test stability.
+	EventCrossTenantRejected Event = "a2a_cross_tenant_rejected"
+	EventAnomaly             Event = "anomaly_detected"
+	EventIntentDrift         Event = "intent_drift"
+	EventPIIDetected         Event = "pii_detected"
+	EventSecretBlocked       Event = "secret_blocked"
+	EventSecurityBlocked     Event = "security_blocked"
+	EventControlBlocked      Event = "control_blocked"
 
 	// Encryption Events
 	EventKeyRegistered Event = "key_registered"

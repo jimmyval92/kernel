@@ -218,13 +218,13 @@ func (s *PgAuditStore) GetByID(id string) (AuditEntry, bool) {
 	var resultJson, tagsJson, refsJson, rationaleJson, contextJson []byte
 	var t time.Time
 	var amount sql.NullFloat64
-	var currency, reasoningTrace, chainID, decisionSource, approver, scannedCustomerID, workspaceID sql.NullString
+	var currency, reasoningTrace, chainID, decisionSource, approver, scannedCustomerID, workspaceID, parentAuditID sql.NullString
 	var regAnchor pq.StringArray
 
 	err := s.db.QueryRow(`
-		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
 		FROM audit_events WHERE id = $1
-	`, id).Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t)
+	`, id).Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID)
 
 	if err != nil {
 		return AuditEntry{}, false
@@ -268,6 +268,9 @@ func (s *PgAuditStore) GetByID(id string) (AuditEntry, bool) {
 	}
 	e.Rationale = unmarshalRationale(rationaleJson)
 	e.Context = unmarshalContext(contextJson)
+	if parentAuditID.Valid {
+		e.ParentAuditID = parentAuditID.String
+	}
 
 	return e, true
 }
@@ -328,13 +331,13 @@ func (s *PgAuditStore) list(customerID string, anchors []string) ([]AuditEntry, 
 	var err error
 	if anchors == nil {
 		rows, err = s.db.Query(`
-			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at
+			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
 			FROM audit_events WHERE customer_id = $1
 			ORDER BY created_at DESC LIMIT 100
 		`, customerID)
 	} else {
 		rows, err = s.db.Query(`
-			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at
+			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
 			FROM audit_events
 			WHERE customer_id = $1 AND regulatory_anchor && $2
 			ORDER BY created_at DESC LIMIT 100
@@ -351,10 +354,10 @@ func (s *PgAuditStore) list(customerID string, anchors []string) ([]AuditEntry, 
 		var resultJson, tagsJson, refsJson, rationaleJson, contextJson []byte
 		var t time.Time
 		var amount sql.NullFloat64
-		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver sql.NullString
+		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver, parentAuditID sql.NullString
 		var regAnchor pq.StringArray
 
-		err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t)
+		err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID)
 		if err != nil {
 			continue
 		}
@@ -385,6 +388,9 @@ func (s *PgAuditStore) list(customerID string, anchors []string) ([]AuditEntry, 
 		if approver.Valid {
 			e.Approver = approver.String
 		}
+		if parentAuditID.Valid {
+			e.ParentAuditID = parentAuditID.String
+		}
 
 		if len(resultJson) > 0 {
 			json.Unmarshal(resultJson, &e.Result)
@@ -411,7 +417,7 @@ func (s *PgAuditStore) list(customerID string, anchors []string) ([]AuditEntry, 
 // contain the whole chain, and a single task's event count is bounded.
 func (s *PgAuditStore) ListByChain(customerID, chainID string) ([]AuditEntry, error) {
 	rows, err := s.db.Query(`
-		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
 		FROM audit_events
 		WHERE customer_id = $1 AND chain_id = $2
 		ORDER BY created_at ASC
@@ -441,7 +447,7 @@ func (s *PgAuditStore) ListByChain(customerID, chainID string) ([]AuditEntry, er
 // export (GET /api/audit/report?scope=agent).
 func (s *PgAuditStore) ListByAgentDate(customerID, agentID, date string) ([]AuditEntry, error) {
 	rows, err := s.db.Query(`
-		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
 		FROM audit_events
 		WHERE customer_id = $1 AND agent_id = $2
 		  AND created_at >= $3::date
@@ -471,10 +477,10 @@ func scanAuditRow(rows *sql.Rows) (AuditEntry, error) {
 	var resultJson, tagsJson, refsJson, rationaleJson, contextJson []byte
 	var t time.Time
 	var amount sql.NullFloat64
-	var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver sql.NullString
+	var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver, parentAuditID sql.NullString
 	var regAnchor pq.StringArray
 
-	if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t); err != nil {
+	if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID); err != nil {
 		return AuditEntry{}, err
 	}
 
@@ -515,6 +521,9 @@ func scanAuditRow(rows *sql.Rows) (AuditEntry, error) {
 	}
 	e.Rationale = unmarshalRationale(rationaleJson)
 	e.Context = unmarshalContext(contextJson)
+	if parentAuditID.Valid {
+		e.ParentAuditID = parentAuditID.String
+	}
 	return e, nil
 }
 
@@ -764,7 +773,7 @@ func (s *PgAuditStore) ListAdminAudit(approver string, since time.Time, limit in
 		limit = 500
 	}
 	rows, err := s.db.Query(`
-		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
 		FROM audit_events
 		WHERE decision_source = 'admin'
 		  AND ($1 = '' OR approver = $1)
@@ -783,9 +792,9 @@ func (s *PgAuditStore) ListAdminAudit(approver string, since time.Time, limit in
 		var resultJson, tagsJson, refsJson, rationaleJson, contextJson []byte
 		var t time.Time
 		var amount sql.NullFloat64
-		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approverNS sql.NullString
+		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approverNS, parentAuditID sql.NullString
 		var regAnchor pq.StringArray
-		if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approverNS, &regAnchor, &rationaleJson, &contextJson, &t); err != nil {
+		if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approverNS, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID); err != nil {
 			continue
 		}
 		e.Timestamp = t.Format(time.RFC3339)
@@ -813,6 +822,9 @@ func (s *PgAuditStore) ListAdminAudit(approver string, since time.Time, limit in
 		}
 		if approverNS.Valid {
 			e.Approver = approverNS.String
+		}
+		if parentAuditID.Valid {
+			e.ParentAuditID = parentAuditID.String
 		}
 		if len(resultJson) > 0 {
 			json.Unmarshal(resultJson, &e.Result)

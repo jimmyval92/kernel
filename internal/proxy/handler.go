@@ -172,9 +172,13 @@ type AgentActionRequest struct {
 
 // AgentActionResponse is the unified response for POST /v1/agent-action
 type AgentActionResponse struct {
-	Status     string                 `json:"status"`                // "executed", "pending_approval", "denied", "blocked"
-	ApprovalID string                 `json:"approval_id,omitempty"` // only when pending_approval
-	TokenID    string                 `json:"token_id,omitempty"`
+	Status     string `json:"status"`                // "executed", "pending_approval", "denied", "blocked"
+	ApprovalID string `json:"approval_id,omitempty"` // only when pending_approval
+	TokenID    string `json:"token_id,omitempty"`
+	// DecisionID (Sprint 04, GOV-V-01) — audit-event id of the ALLOW decision.
+	// The agent stamps it as X-Kernel-Decision-Id on the /v1/execute egress so
+	// Kernel links the reconciliation row back to this decision.
+	DecisionID string                 `json:"decision_id,omitempty"`
 	Result     map[string]interface{} `json:"result,omitempty"`
 	Reason     string                 `json:"reason,omitempty"`
 	Violations interface{}            `json:"violations,omitempty"`

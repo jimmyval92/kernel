@@ -122,6 +122,17 @@ type AuditEntry struct {
 	// events, and legacy rows. DERIVED field: like Rationale, excluded from the
 	// hash chain's canonical form (chain.go CanonicalEntryJSON).
 	Context *actioncontext.Context `json:"context,omitempty"`
+	// ApprovedFingerprint + FingerprintInputs (Sprint 04, GOV-V-01) — set on the
+	// ALLOW decision row. ApprovedFingerprint is the SHA-256 over the approved
+	// material params (BYTEA); FingerprintInputs is the canonical material JSON
+	// it was taken over (JSONB). The egress reconciler compares the executed
+	// fingerprint against ApprovedFingerprint. Empty for non-decision rows and
+	// for decisions outside the execution-verification feature. DERIVED fields:
+	// excluded from the chain canonical form — the underlying material params
+	// (amount/currency) are already chained, and the reconciliation row that
+	// carries both fingerprint hexes is itself chain-signed.
+	ApprovedFingerprint []byte `json:"approved_fingerprint,omitempty"`
+	FingerprintInputs   []byte `json:"fingerprint_inputs,omitempty"`
 }
 
 type AuditStore interface {
@@ -131,7 +142,19 @@ type AuditStore interface {
 }
 
 func Log(entry AuditEntry) {
-	entry.ID = uuid.New().String()
+	LogReturningID(entry)
+}
+
+// LogReturningID is Log() that returns the audit-event id of the row it wrote.
+// Used where a caller needs the id afterwards — e.g. the ALLOW decision row's
+// id is returned to the customer as decision_id and stamped on the issued token
+// so the egress reconciler can link the execution_reconciled row back to it.
+// A pre-set entry.ID is preserved (not overwritten), so a caller may choose the
+// id in advance; empty → a fresh uuid.
+func LogReturningID(entry AuditEntry) string {
+	if entry.ID == "" {
+		entry.ID = uuid.New().String()
+	}
 	entry.Timestamp = time.Now().Format(time.RFC3339)
 	slog.Info("audit.event", "event", entry.Event, "source", entry.DecisionSource, "approver", entry.Approver, "agent_id", entry.AgentID)
 
@@ -154,6 +177,7 @@ func Log(entry AuditEntry) {
 	}
 
 	GlobalStreamer.Broadcast(entry)
+	return entry.ID
 }
 
 func GetByID(id string) (AuditEntry, bool) {

@@ -43,6 +43,35 @@ import (
 	"strings"
 )
 
+// DefaultMaterialFields is the v1 material-param set — the fields the Payment
+// Agent policy evaluates and that the fingerprint is taken over. Per
+// execution-verification-v1.md §1.2.2, "material" is the subset the policy
+// actually evaluated; NOT metadata / correlation_id / free-form notes. CPO
+// ships per-template field sets later (blueprints/.../fingerprint-inputs.md);
+// until then every template fingerprints over this default set.
+var DefaultMaterialFields = []string{"amount", "currency", "counterparty", "purpose", "scope"}
+
+// MaterialParams projects a full params map down to the material subset using
+// the given field list. Missing fields are simply absent (not null) — both the
+// approved side and the executed side run the same projection, so an absent
+// field is absent on both and does not affect the fingerprint comparison.
+func MaterialParams(params map[string]any, fields []string) map[string]any {
+	out := make(map[string]any, len(fields))
+	for _, f := range fields {
+		if v, ok := params[f]; ok {
+			out[f] = v
+		}
+	}
+	return out
+}
+
+// FingerprintMaterialParams is the convenience used by both the ALLOW path and
+// the egress reconciler: project to the default material set, then fingerprint.
+// Returns (sha256, canonicalJSON, error).
+func FingerprintMaterialParams(params map[string]any) ([32]byte, []byte, error) {
+	return CanonicalFingerprint(MaterialParams(params, DefaultMaterialFields))
+}
+
 // CanonicalFingerprint returns (sha256, canonicalJSON, error). The canonicalJSON
 // bytes are stored in audit_events.fingerprint_inputs so the egress reconciler
 // re-derives the executed fingerprint with the identical canonicalisation.

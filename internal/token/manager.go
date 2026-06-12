@@ -14,6 +14,19 @@ type Scope struct {
 	Amount   float64                `json:"amount"`
 	Currency string                 `json:"currency"`
 	Params   map[string]interface{} `json:"params"`
+
+	// Execution verification (Sprint 04, GOV-V-01). Stamped at ALLOW time so
+	// /v1/execute can reconcile what actually executed against what was
+	// approved without a DB round-trip on the egress hot path.
+	//   DecisionID          — audit-event id of the ALLOW (the reconciliation
+	//                          row's parent_audit_id).
+	//   ApprovedFingerprint — SHA-256 over the approved material params.
+	//   FingerprintInputs   — the canonical material JSON the approved
+	//                          fingerprint was taken over.
+	// Empty on tokens issued before this feature / for non-verified customers.
+	DecisionID          string `json:"decision_id,omitempty"`
+	ApprovedFingerprint []byte `json:"approved_fingerprint,omitempty"`
+	FingerprintInputs   []byte `json:"fingerprint_inputs,omitempty"`
 }
 
 type Token struct {

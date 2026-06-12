@@ -135,6 +135,15 @@ func (s *PgAuditStore) LogEvent(entry AuditEntry) error {
 		regAnchor = []string{}
 	}
 
+	// GOV-V-01 — fingerprint_inputs is a nullable JSONB column carrying the
+	// canonical material JSON (already valid JSON). nil/empty → SQL NULL, same
+	// nil → NULL handling as rationale/context. approved_fingerprint (BYTEA)
+	// passes its []byte directly below; nil → NULL.
+	var fingerprintInputs []byte
+	if len(entry.FingerprintInputs) > 0 {
+		fingerprintInputs = entry.FingerprintInputs
+	}
+
 	// W2.1 — compute hash chain + Ed25519 signature inside the same
 	// transaction as the INSERT. Skip cleanly (NULLs) if no chain computer
 	// is configured OR if the entry has no customer_id (system events).
@@ -161,13 +170,13 @@ func (s *PgAuditStore) LogEvent(entry AuditEntry) error {
 
 	if _, err = tx.Exec(`
 		INSERT INTO audit_events
-		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, rationale, context, created_at, parent_audit_id)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24)
+		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, rationale, context, created_at, parent_audit_id, approved_fingerprint, fingerprint_inputs)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
 	`,
 		entry.ID, entry.CustomerID, database.NullString(entry.WorkspaceID), entry.ChainID, entry.AgentID, entry.Event, "", entry.Action,
 		entry.Amount, entry.Currency, entry.ReasoningTrace, resultJson, tagsJson, refsJson,
 		entry.DecisionSource, entry.Approver, pq.Array(regAnchor), chainSeq, chainHash, entrySignature, rationaleJson, contextJson, canonicalTime,
-		database.NullString(entry.ParentAuditID),
+		database.NullString(entry.ParentAuditID), entry.ApprovedFingerprint, fingerprintInputs,
 	); err != nil {
 		return err
 	}

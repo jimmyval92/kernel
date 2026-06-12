@@ -548,18 +548,41 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 	// 11. Auto-approved: Issue token + execute webhook in one shot
 
+	// GOV-V-01 — compute the approved fingerprint over the material params and
+	// stamp it on both the decision row and the issued token, so the egress
+	// reconciler (/v1/execute) can verify what actually executed against what
+	// was approved. decisionID is the EventTokenIssued row's id: returned to the
+	// customer as decision_id and used as the reconciliation row's
+	// parent_audit_id. A fingerprint error never blocks the action.
+	approvedFP, fpInputs, fpErr := audit.FingerprintMaterialParams(req.Params)
+	if fpErr != nil {
+		slog.Debug("execution-verification: approved fingerprint skipped", "error", fpErr, "action", req.Action)
+	}
+	decisionID := uuid.New().String()
+	scope.DecisionID = decisionID
+	if fpErr == nil {
+		scope.ApprovedFingerprint = approvedFP[:]
+		scope.FingerprintInputs = fpInputs
+	}
+
 	// Record usage now that we know it's allowed
 	h.ControlStore.RecordAction(agent.ID, req.Action, amount)
 
 	tok := h.TokenStore.CreateToken(agent.ID, scope, 30*time.Second)
-	audit.Log(audit.AuditEntry{
+	tokenIssued := audit.AuditEntry{
+		ID:    decisionID,
 		Event: audit.EventTokenIssued, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 		Action: req.Action, Amount: amount, Currency: currency,
 		ReasoningTrace: req.ReasoningTrace, Result: fmt.Sprintf("token_id: %s", tok.ID),
 		Alternatives: evaluatedAlts,
 		DurationMs:   time.Since(startTime).Milliseconds(),
 		Context:      actionCtx,
-	})
+	}
+	if fpErr == nil {
+		tokenIssued.ApprovedFingerprint = approvedFP[:]
+		tokenIssued.FingerprintInputs = fpInputs
+	}
+	audit.Log(tokenIssued)
 
 	// Overage tagging: any successful executed-action under Pro tier overage
 	// (between cap and ceiling) carries the metered_overage tag so billing can
@@ -586,10 +609,11 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		})
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(AgentActionResponse{
-			Status:  "executed",
-			TokenID: tok.ID,
-			Result:  map[string]interface{}{"message": "Action approved and executed.", "token_id": tok.ID},
-			Message: fmt.Sprintf("Action %q approved and executed (no downstream webhook configured).", req.Action),
+			Status:     "executed",
+			TokenID:    tok.ID,
+			DecisionID: decisionID,
+			Result:     map[string]interface{}{"message": "Action approved and executed.", "token_id": tok.ID},
+			Message:    fmt.Sprintf("Action %q approved and executed (no downstream webhook configured).", req.Action),
 		})
 		return
 	}
@@ -647,10 +671,11 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(AgentActionResponse{
-		Status:  "executed",
-		TokenID: tok.ID,
-		Result:  resultMap,
-		Message: fmt.Sprintf("Action %q executed successfully.", req.Action),
+		Status:     "executed",
+		TokenID:    tok.ID,
+		DecisionID: decisionID,
+		Result:     resultMap,
+		Message:    fmt.Sprintf("Action %q executed successfully.", req.Action),
 	})
 }
 

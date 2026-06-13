@@ -170,13 +170,14 @@ func (s *PgAuditStore) LogEvent(entry AuditEntry) error {
 
 	if _, err = tx.Exec(`
 		INSERT INTO audit_events
-		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, rationale, context, created_at, parent_audit_id, approved_fingerprint, fingerprint_inputs)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26)
+		(id, customer_id, workspace_id, chain_id, agent_id, event, verdict, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, chain_seq, chain_hash, entry_signature, rationale, context, created_at, parent_audit_id, approved_fingerprint, fingerprint_inputs, parent_agent_id, delegation_depth)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28)
 	`,
 		entry.ID, entry.CustomerID, database.NullString(entry.WorkspaceID), entry.ChainID, entry.AgentID, entry.Event, "", entry.Action,
 		entry.Amount, entry.Currency, entry.ReasoningTrace, resultJson, tagsJson, refsJson,
 		entry.DecisionSource, entry.Approver, pq.Array(regAnchor), chainSeq, chainHash, entrySignature, rationaleJson, contextJson, canonicalTime,
 		database.NullString(entry.ParentAuditID), entry.ApprovedFingerprint, fingerprintInputs,
+		database.NullString(entry.ParentAgentID), entry.DelegationDepth,
 	); err != nil {
 		return err
 	}
@@ -218,16 +219,23 @@ func (s *PgAuditStore) GetByID(id string) (AuditEntry, bool) {
 	var resultJson, tagsJson, refsJson, rationaleJson, contextJson []byte
 	var t time.Time
 	var amount sql.NullFloat64
-	var currency, reasoningTrace, chainID, decisionSource, approver, scannedCustomerID, workspaceID, parentAuditID sql.NullString
+	var currency, reasoningTrace, chainID, decisionSource, approver, scannedCustomerID, workspaceID, parentAuditID, parentAgentID sql.NullString
 	var regAnchor pq.StringArray
+	var delegationDepth sql.NullInt64
 
 	err := s.db.QueryRow(`
-		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id, parent_agent_id, delegation_depth
 		FROM audit_events WHERE id = $1
-	`, id).Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID)
+	`, id).Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID, &parentAgentID, &delegationDepth)
 
 	if err != nil {
 		return AuditEntry{}, false
+	}
+	if parentAgentID.Valid {
+		e.ParentAgentID = parentAgentID.String
+	}
+	if delegationDepth.Valid {
+		e.DelegationDepth = int(delegationDepth.Int64)
 	}
 
 	e.Timestamp = t.Format(time.RFC3339)

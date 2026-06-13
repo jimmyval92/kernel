@@ -37,12 +37,17 @@ const (
 	// §3). Shared cross-tenant boundary reused by A2A when it revives — hence
 	// the value the spec pins for grep/test stability.
 	EventCrossTenantRejected Event = "a2a_cross_tenant_rejected"
-	EventAnomaly             Event = "anomaly_detected"
-	EventIntentDrift         Event = "intent_drift"
-	EventPIIDetected         Event = "pii_detected"
-	EventSecretBlocked       Event = "secret_blocked"
-	EventSecurityBlocked     Event = "security_blocked"
-	EventControlBlocked      Event = "control_blocked"
+	// A2A delegation rejections (W4.2). Both recorded internally for our audit
+	// visibility; the caller-facing response is identical for not-found and
+	// cross-tenant (no existence fingerprinting — lessons.md #53).
+	EventA2AParentNotFound Event = "a2a_parent_not_found"
+	EventA2ADepthExceeded  Event = "a2a_depth_exceeded"
+	EventAnomaly           Event = "anomaly_detected"
+	EventIntentDrift       Event = "intent_drift"
+	EventPIIDetected       Event = "pii_detected"
+	EventSecretBlocked     Event = "secret_blocked"
+	EventSecurityBlocked   Event = "security_blocked"
+	EventControlBlocked    Event = "control_blocked"
 
 	// Encryption Events
 	EventKeyRegistered Event = "key_registered"
@@ -121,6 +126,14 @@ type AuditEntry struct {
 	// pre-v1 row's canonical form byte-identical — existing chains verify
 	// unchanged. Persisted in audit_events.parent_audit_id (FK → audit_events.id).
 	ParentAuditID string `json:"parent_audit_id,omitempty"`
+	// ParentAgentID + DelegationDepth (Sprint 04, W4.2 A2A delegation chain).
+	// Set on a delegated (child) action: ParentAgentID is the delegator's agent,
+	// DelegationDepth is parent.DelegationDepth+1 (0 for a root action). Persisted
+	// in audit_events.parent_agent_id / delegation_depth (migration 000041).
+	// DERIVED/linkage fields — NOT in the chain canonical form (the parent linkage
+	// that IS tamper-evident is parent_audit_id, already in CanonicalEntryJSON).
+	ParentAgentID   string `json:"parent_agent_id,omitempty"`
+	DelegationDepth int    `json:"delegation_depth,omitempty"`
 	// Rationale (ADR-0002) — structured Decision Rationale persisted into the
 	// audit_events.rationale JSONB column and rendered in the Log Inspector.
 	// Nil for events that carry no rationale (clean ALLOW, system events) and

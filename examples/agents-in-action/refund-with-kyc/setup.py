@@ -1,0 +1,96 @@
+"""setup — seed the two agents this A2A demo delegates between.
+
+Registers an `orchestrator` agent and a `kyc` agent under the demo customer,
+each with its own anchored policy (see ./policies/). Both keys are printed at
+the end; paste them into .env as ORCHESTRATOR_API_KEY / KYC_API_KEY, or let
+`run.py` read them from the file this script writes (.agents.json).
+
+Prereq: the demo customer exists + is activated (the agents-in-action README
+§1 covers `make demo-register-business` / admin activation). This script is the
+A2A analogue of examples/python/onboard_agent.py — JWT-gated registration
+(security fix #19): we log in with --email/--password, then POST
+/api/agents/register with the policy inline.
+
+    python setup.py --customer-id acme --email admin@acme.com --password demopass12
+
+Idempotent-ish: re-registering an existing agent id returns the proxy's
+"already exists" — rerun after `make demo-reset` for a clean slate.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+import httpx
+
+_HERE = Path(__file__).parent
+
+
+def _login(base: str, email: str, password: str) -> str:
+    r = httpx.post(
+        f"{base}/api/auth/login",
+        json={"email": email, "password": password},
+        timeout=10.0,
+    )
+    if r.status_code != 200:
+        sys.exit(
+            f"login failed ({r.status_code}): {r.text}\n"
+            "  Register + activate the demo business first (README §1)."
+        )
+    token = r.json().get("token") or r.json().get("access_token")
+    if not token:
+        sys.exit(f"login response had no token: {r.text}")
+    return token
+
+
+def _register(base: str, token: str, agent_id: str, name: str, policy: dict) -> None:
+    r = httpx.post(
+        f"{base}/api/agents/register",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"agent_id": agent_id, "agent_name": name, "policy": policy},
+        timeout=10.0,
+    )
+    if r.status_code not in (200, 201):
+        sys.exit(f"register {agent_id} failed ({r.status_code}): {r.text}")
+    body = r.json()
+    api_key = body.get("api_key") or body.get("key") or ""
+    if not api_key:
+        sys.exit(f"register {agent_id}: no api_key in response: {body}")
+    return api_key
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="Seed orchestrator + kyc agents for the A2A demo.")
+    ap.add_argument("--base-url", default="http://localhost:8080")
+    ap.add_argument("--customer-id", default="acme")
+    ap.add_argument("--email", default="admin@acme.com")
+    ap.add_argument("--password", default="demopass12")
+    args = ap.parse_args()
+
+    token = _login(args.base_url, args.email, args.password)
+
+    orch_policy = json.loads((_HERE / "policies" / "orchestrator.json").read_text())
+    kyc_policy = json.loads((_HERE / "policies" / "kyc.json").read_text())
+
+    orch_key = _register(args.base_url, token, "refund-orchestrator", "Refund Orchestrator", orch_policy)
+    kyc_key = _register(args.base_url, token, "kyc-worker", "KYC Worker", kyc_policy)
+
+    out = {
+        "customer_id": args.customer_id,
+        "base_url": args.base_url,
+        "orchestrator": {"agent_id": "refund-orchestrator", "api_key": orch_key},
+        "kyc": {"agent_id": "kyc-worker", "api_key": kyc_key},
+    }
+    (_HERE / ".agents.json").write_text(json.dumps(out, indent=2))
+
+    print("✓ seeded A2A demo agents (keys written to .agents.json):")
+    print(f"    orchestrator  refund-orchestrator  {orch_key}")
+    print(f"    kyc           kyc-worker           {kyc_key}")
+    print("\nNext:  python run.py")
+
+
+if __name__ == "__main__":
+    main()

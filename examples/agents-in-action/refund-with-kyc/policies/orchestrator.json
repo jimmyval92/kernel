@@ -1,0 +1,13 @@
+{
+  "name": "Refund Orchestrator policy",
+  "_comment": "The orchestrator opens + authorizes a refund case (the ROOT decision of an A2A delegation chain). Actions are real `data_access` taxonomy actions (so intent infers cleanly without a declared session) — the demo narrates their business meaning (get_customer = 'triage the case', update_record = 'resolve it'). Its regulatory_refs anchor the whole case to Consumer Duty + the EU AI Act human-oversight article; every agent it delegates to inherits the UNION of these and its own. No catch-all DENY (engine default_deny handles unknowns).",
+  "rules": [
+    {"action": "get_customer", "condition": "true", "verdict": "ALLOW"},
+    {"action": "update_record", "condition": "true", "verdict": "ALLOW"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "fca:consumer-duty:6.2",
+    "eu-ai-act:art-14"
+  ]
+}

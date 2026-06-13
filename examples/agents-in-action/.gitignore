@@ -1,4 +1,5 @@
 .env
+.agents.json
 .venv/
 __pycache__/
 *.pyc

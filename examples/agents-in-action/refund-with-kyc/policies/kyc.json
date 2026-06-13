@@ -1,0 +1,13 @@
+{
+  "name": "KYC Worker policy",
+  "_comment": "The KYC agent acts ONLY under a delegation from the orchestrator (X-Kernel-Parent-Decision-Id). Actions are real `data_access` taxonomy actions the demo narrates as KYC steps (query_records = 'verify identity', search_records = 'sanctions screen'). Its own anchors (GDPR automated-decision + FCA SYSC) are UNIONed with the parent's onto every delegated decision row, so the chain is annotated end-to-end. No catch-all DENY.",
+  "rules": [
+    {"action": "query_records", "condition": "true", "verdict": "ALLOW"},
+    {"action": "search_records", "condition": "true", "verdict": "ALLOW"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "gdpr:art-22",
+    "fca:sysc-6"
+  ]
+}

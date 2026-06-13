@@ -264,6 +264,68 @@ func TestA2ADelegation_DepthCapRejects(t *testing.T) {
 	}
 }
 
+// The chain-query store method (backing GET /api/audit/chain) walks the
+// delegation subtree from a root decision and is pinned to the caller's tenant
+// at every level of the recursive CTE.
+func TestAuditChain_WalksSubtreeScopedToTenant(t *testing.T) {
+	e := setupEnv(t)
+	defer e.close()
+
+	const cust = "chain-walk"
+	if err := e.built.CustomerStore.CreateCustomer(cust, "Chain Co", "", plan.TierEnterprise); err != nil {
+		t.Fatalf("CreateCustomer: %v", err)
+	}
+	orchKey, _ := e.seedAgentWithAnchors(t, cust, "orchestrator", []string{"fca:consumer-duty:6.2"})
+	kycKey, _ := e.seedAgentWithAnchors(t, cust, "kyc", []string{"fca:sysc-6"})
+
+	// root (depth 0) → child (depth 1) → grandchild (depth 2).
+	_, b := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "0"})
+	root, _ := b["decision_id"].(string)
+	_, b = e.postDelegated(t, kycKey, root, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "1"})
+	child, _ := b["decision_id"].(string)
+	_, b = e.postDelegated(t, kycKey, child, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "2"})
+	grand, _ := b["decision_id"].(string)
+
+	chain, err := e.built.AuditStore.ChainFrom(cust, root)
+	if err != nil {
+		t.Fatalf("ChainFrom: %v", err)
+	}
+	// The three token_issued decision rows must all be present in the subtree.
+	depthByID := map[string]int{}
+	for _, en := range chain {
+		if en.Event == "token_issued" {
+			depthByID[en.ID] = en.DelegationDepth
+		}
+	}
+	for id, want := range map[string]int{root: 0, child: 1, grand: 2} {
+		if got, ok := depthByID[id]; !ok || got != want {
+			t.Fatalf("chain decision %q depth=%d present=%v, want depth %d present", id, got, ok, want)
+		}
+	}
+
+	// Walking from the middle returns only the subtree below it (root excluded).
+	mid, err := e.built.AuditStore.ChainFrom(cust, child)
+	if err != nil {
+		t.Fatalf("ChainFrom(child): %v", err)
+	}
+	for _, en := range mid {
+		if en.ID == root {
+			t.Fatal("ChainFrom(child) leaked the root (walk must go downward, not up)")
+		}
+	}
+
+	// Cross-tenant root → empty (no rows, no existence signal).
+	otherKey := e.seedCustomerWithAgent(t, "chain-other", plan.TierEnterprise)
+	_ = otherKey
+	foreign, err := e.built.AuditStore.ChainFrom("chain-other", root)
+	if err != nil {
+		t.Fatalf("ChainFrom(cross-tenant): %v", err)
+	}
+	if len(foreign) != 0 {
+		t.Fatalf("cross-tenant ChainFrom returned %d rows, want 0 (tenant pin must hold at every CTE level)", len(foreign))
+	}
+}
+
 func (e *envTest) countEvents(t *testing.T, customerID, event string) int {
 	t.Helper()
 	var n int

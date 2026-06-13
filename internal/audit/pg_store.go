@@ -446,6 +446,114 @@ func (s *PgAuditStore) ListByChain(customerID, chainID string) ([]AuditEntry, er
 	return entries, nil
 }
 
+// ChainFrom returns the delegation/reconciliation subtree rooted at rootID: the
+// root row plus every row transitively linked to it via parent_audit_id —
+// delegated child decisions (A2A, W4.2) AND execution_reconciled rows
+// (GOV-V-01). Unlike the other read paths it also carries parent_agent_id +
+// delegation_depth, which is the whole point of the chain view.
+//
+// Customer scoping is pinned in BOTH the anchor row and the recursive term, so
+// the walk can NEVER cross a tenant boundary: a caller asking for another
+// tenant's root — or a root that doesn't exist — gets an empty slice, never
+// another customer's rows (no existence fingerprinting, lessons.md #53). Rows
+// come back breadth-first (chain_level, then created_at); the caller rebuilds
+// the tree from parent_audit_id. A defensive depth bound (64, well above the
+// delegation cap of 10) guards against pathological linkage.
+func (s *PgAuditStore) ChainFrom(customerID, rootID string) ([]AuditEntry, error) {
+	rows, err := s.db.Query(`
+		WITH RECURSIVE chain AS (
+			SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency,
+			       reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver,
+			       regulatory_anchor, rationale, context, created_at, parent_audit_id, parent_agent_id,
+			       delegation_depth, 0 AS chain_level
+			FROM audit_events
+			WHERE id = $1 AND customer_id = $2
+			UNION ALL
+			SELECT ae.id, ae.customer_id, ae.workspace_id, ae.chain_id, ae.agent_id, ae.event, ae.action,
+			       ae.amount, ae.currency, ae.reasoning_trace, ae.result_json, ae.tags, ae.enforcement_refs,
+			       ae.decision_source, ae.approver, ae.regulatory_anchor, ae.rationale, ae.context,
+			       ae.created_at, ae.parent_audit_id, ae.parent_agent_id, ae.delegation_depth, c.chain_level + 1
+			FROM audit_events ae
+			JOIN chain c ON ae.parent_audit_id = c.id
+			WHERE ae.customer_id = $2 AND c.chain_level < 64
+		)
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency,
+		       reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver,
+		       regulatory_anchor, rationale, context, created_at, parent_audit_id, parent_agent_id, delegation_depth
+		FROM chain
+		ORDER BY chain_level ASC, created_at ASC
+	`, rootID, customerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []AuditEntry
+	for rows.Next() {
+		var e AuditEntry
+		var resultJson, tagsJson, refsJson, rationaleJson, contextJson []byte
+		var t time.Time
+		var amount sql.NullFloat64
+		var currency, reasoningTrace, chainID, scannedCustomerID, workspaceID, decisionSource, approver, parentAuditID, parentAgentID sql.NullString
+		var regAnchor pq.StringArray
+		var delegationDepth sql.NullInt64
+
+		if err := rows.Scan(&e.ID, &scannedCustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action, &amount, &currency, &reasoningTrace, &resultJson, &tagsJson, &refsJson, &decisionSource, &approver, &regAnchor, &rationaleJson, &contextJson, &t, &parentAuditID, &parentAgentID, &delegationDepth); err != nil {
+			continue
+		}
+
+		e.Timestamp = t.Format(time.RFC3339)
+		if scannedCustomerID.Valid {
+			e.CustomerID = scannedCustomerID.String
+		}
+		if workspaceID.Valid {
+			e.WorkspaceID = workspaceID.String
+		}
+		e.RegulatoryAnchor = []string(regAnchor)
+		if chainID.Valid {
+			e.ChainID = chainID.String
+		}
+		if amount.Valid {
+			e.Amount = amount.Float64
+		}
+		if currency.Valid {
+			e.Currency = currency.String
+		}
+		if reasoningTrace.Valid {
+			e.ReasoningTrace = reasoningTrace.String
+		}
+		if decisionSource.Valid {
+			e.DecisionSource = decisionSource.String
+		}
+		if approver.Valid {
+			e.Approver = approver.String
+		}
+		if parentAuditID.Valid {
+			e.ParentAuditID = parentAuditID.String
+		}
+		if parentAgentID.Valid {
+			e.ParentAgentID = parentAgentID.String
+		}
+		if delegationDepth.Valid {
+			e.DelegationDepth = int(delegationDepth.Int64)
+		}
+		if len(resultJson) > 0 {
+			json.Unmarshal(resultJson, &e.Result)
+		}
+		if len(tagsJson) > 0 {
+			json.Unmarshal(tagsJson, &e.Tags)
+		}
+		if len(refsJson) > 0 && string(refsJson) != "null" {
+			json.Unmarshal(refsJson, &e.References)
+		}
+		e.Rationale = unmarshalRationale(rationaleJson)
+		e.Context = unmarshalContext(contextJson)
+
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
 // ListByAgentDate returns every audit event for one agent on one UTC calendar
 // day, chronological, scoped to the owning customer. `date` is YYYY-MM-DD; the
 // window is [date 00:00, date+1 00:00) in the DB's (UTC) timestamp space —

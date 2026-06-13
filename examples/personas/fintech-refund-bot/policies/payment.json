@@ -1,0 +1,16 @@
+{
+  "name": "Payment Agent — wire transfer (execution-verification demo)",
+  "_comment": "Tiered wire_transfer policy for the Sprint-04 execution-verification demo. Thresholds are in CENTS to match the divergence mock (examples/mock-agents/divergence-payment-agent), which sends amount in cents: ALLOW tier £50-£4,500 (5000-450000), HITL £5,001-£14,999 (500100-1499900), DENY £50K+ (5000000+). So: <= 500000 (£5,000) ALLOW, (500000, 4000000] REQUIRE_HUMAN, > 4000000 (£40,000) DENY. Bounded middle tier uses NEWLINE for AND (Rego), mirroring internal/customer/sandbox_seed.go — NOT '&&'. Paths are input.params.amount (not input.amount). NO catch-all *=DENY (engine precedence REQUIRE_HUMAN > DENY > ALLOW > default_deny). send_email kept as ALLOW so the alternate (non-payment) demo path still works.",
+  "rules": [
+    {"action": "wire_transfer", "condition": "input.params.amount <= 500000", "verdict": "ALLOW"},
+    {"action": "wire_transfer", "condition": "input.params.amount > 500000\n\tinput.params.amount <= 4000000", "verdict": "REQUIRE_HUMAN"},
+    {"action": "wire_transfer", "condition": "input.params.amount > 4000000", "verdict": "DENY"},
+    {"action": "send_email", "condition": "true", "verdict": "ALLOW"}
+  ],
+  "encryption_enabled": false,
+  "regulatory_refs": [
+    "eu-ai-act:art-14",
+    "fca:consumer-duty:6.2",
+    "dora:art-11"
+  ]
+}

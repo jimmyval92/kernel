@@ -75,6 +75,19 @@ func (h *ProxyHandler) resolveDelegation(r *http.Request, customerID string) (*d
 	}, nil
 }
 
+// stamp writes the parent linkage (parent_audit_id + parent_agent_id +
+// delegation_depth) onto a verdict audit row. Nil-safe: a no-op when there is no
+// delegation context, so callers can write `del.stamp(&entry)` unconditionally.
+// Anchors are unioned separately into policyAnchors, not here.
+func (d *delegationContext) stamp(e *audit.AuditEntry) {
+	if d == nil {
+		return
+	}
+	e.ParentAuditID = d.ParentAuditID
+	e.ParentAgentID = d.ParentAgentID
+	e.DelegationDepth = d.Depth
+}
+
 // unionAnchors merges parent + child regulatory anchors, de-duplicated, order-
 // stable (parent first). Makes the delegation chain demonstrably annotated
 // end-to-end — the central A2A sales claim.

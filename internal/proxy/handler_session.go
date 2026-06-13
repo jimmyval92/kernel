@@ -145,6 +145,20 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	// A2A delegation (W4.2) — same as /v1/agent-action: resolve the parent
+	// decision from X-Kernel-Parent-Decision-Id (same-tenant + depth cap) so the
+	// 3-step token flow can't bypass delegation handling. nil for single-agent.
+	del, delReject := h.resolveDelegation(r, agent.CustomerID)
+	if delReject != nil {
+		audit.Log(audit.AuditEntry{
+			Event: delReject.Event, ChainID: chainID, AgentID: agent.ID,
+			CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+			Action: req.Action, Result: delReject.Msg, Tags: delReject.Tags,
+		})
+		http.Error(w, delReject.Msg, delReject.Status)
+		return
+	}
+
 	usage, planErr := h.PlanManager.CheckActionAllowedWithOverride(r.Context(), workspaceID, cust.PlanTier, cust.ActionCeilingOverride)
 	if pe, ok := plan.IsPlanLimit(planErr); ok {
 		event := audit.EventPlanLimitExceeded
@@ -300,6 +314,11 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 	if len(policies) > 0 {
 		policyAnchors = policies[0].RegulatoryRefs
 	}
+	if del != nil {
+		// A2A (W4.2) — union the parent decision's anchors with this child
+		// policy's so every downstream audit row is annotated end-to-end.
+		policyAnchors = unionAnchors(del.ParentAnchors, policyAnchors)
+	}
 	var res *policy.EvaluationResult
 	res, err = h.Engine.Evaluate(r.Context(), agent.ID, req.Action, req.Params)
 	if err != nil {
@@ -323,7 +342,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 	}
 
 	if !res.Approved {
-		audit.Log(audit.AuditEntry{
+		deniedRow := audit.AuditEntry{
 			Event:            audit.EventTokenDenied,
 			ChainID:          chainID,
 			AgentID:          agent.ID,
@@ -334,7 +353,9 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 			Result:           res.DenialReason,
 			Alternatives:     evaluatedAlts,
 			RegulatoryAnchor: policyAnchors,
-		})
+		}
+		del.stamp(&deniedRow) // A2A (W4.2)
+		audit.Log(deniedRow)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(res)
@@ -360,7 +381,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		// handler_slack_dispatch.go alongside the Slack-specific path.
 		go h.dispatchRequireHumanNotifications(r.Context(), agent.CustomerID, agent, pending)
 
-		audit.Log(audit.AuditEntry{
+		escalatedRow := audit.AuditEntry{
 			Event:            audit.EventEscalated,
 			ChainID:          chainID,
 			AgentID:          agent.ID,
@@ -371,7 +392,9 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 			ReasoningTrace:   reasoning,
 			Alternatives:     evaluatedAlts,
 			RegulatoryAnchor: policyAnchors,
-		})
+		}
+		del.stamp(&escalatedRow) // A2A (W4.2)
+		audit.Log(escalatedRow)
 
 		// Sprint 03 §2 / ADR-0007 — HITL pending email. The 3-step flow doesn't
 		// carry a structured rationale here; helper falls back to the generic
@@ -402,7 +425,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 	// 3. Issue Token
 	token := h.TokenStore.CreateToken(agent.ID, scope, 30*time.Second)
 
-	audit.Log(audit.AuditEntry{
+	tokenIssued := audit.AuditEntry{
 		Event:            audit.EventTokenIssued,
 		ChainID:          chainID,
 		AgentID:          agent.ID,
@@ -413,7 +436,9 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		Result:           fmt.Sprintf("token_id: %s", token.ID),
 		Alternatives:     evaluatedAlts,
 		RegulatoryAnchor: policyAnchors,
-	})
+	}
+	del.stamp(&tokenIssued) // A2A (W4.2) — chain the delegated ALLOW decision to its parent
+	audit.Log(tokenIssued)
 
 	resp := TokenResponse{
 		TokenID:   token.ID,

@@ -208,6 +208,41 @@ func (h *ProxyHandler) HandleGetAuditLog(w http.ResponseWriter, r *http.Request)
 	json.NewEncoder(w).Encode(entry)
 }
 
+// HandleAuditChain handles GET /api/audit/chain?root=<decision_id>. It returns
+// the delegation/reconciliation subtree rooted at that decision: the root row
+// plus every row transitively linked via parent_audit_id — delegated child
+// decisions (A2A, W4.2) and execution_reconciled rows (GOV-V-01). This is the
+// data behind the dashboard's chain view.
+//
+// JWT-authenticated and customer-scoped: the tenant comes from the JWT
+// (auth.CustomerIDKey), NEVER a header. The recursive walk pins customer_id at
+// every level, so a caller asking for another tenant's root — or a non-existent
+// one — gets an empty array (404), never another customer's rows. Identical
+// response for wrong-tenant and not-found (no existence fingerprinting).
+func (h *ProxyHandler) HandleAuditChain(w http.ResponseWriter, r *http.Request) {
+	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
+	w.Header().Set("Content-Type", "application/json")
+
+	root := r.URL.Query().Get("root")
+	if root == "" {
+		http.Error(w, "root decision id required", http.StatusBadRequest)
+		return
+	}
+
+	entries, err := h.AuditStore.ChainFrom(customerID, root)
+	if err != nil {
+		http.Error(w, "Failed to walk chain", http.StatusInternalServerError)
+		return
+	}
+	// Empty → the root isn't visible to this tenant (gone or cross-tenant). 404,
+	// indistinguishable from a genuine not-found.
+	if len(entries) == 0 {
+		http.Error(w, "chain root not found", http.StatusNotFound)
+		return
+	}
+	json.NewEncoder(w).Encode(entries)
+}
+
 // HandleGetApproval handles GET /v1/approvals/{id} for HITL polling
 func (h *ProxyHandler) HandleGetApproval(w http.ResponseWriter, r *http.Request) {
 	// Extract approval ID from URL path: /v1/approvals/{id}
@@ -259,8 +294,9 @@ func (h *ProxyHandler) HandleGetApproval(w http.ResponseWriter, r *http.Request)
 // `audit_events.regulatory_anchor` (migration 000025) so cost is O(log N).
 //
 // Example:
-//   GET /api/audit?regulatory_anchor=eu-ai-act:art-14&regulatory_anchor=gdpr:art-32
-//   → rows tagged with EITHER article 14 OR article 32 (or both).
+//
+//	GET /api/audit?regulatory_anchor=eu-ai-act:art-14&regulatory_anchor=gdpr:art-32
+//	→ rows tagged with EITHER article 14 OR article 32 (or both).
 //
 // OR semantics is the regulator export use case: "give me everything under
 // these articles." Intersection (AND) is almost always empty and was not

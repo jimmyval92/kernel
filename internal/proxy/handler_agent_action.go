@@ -151,6 +151,26 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		chainID = uuid.New().String()
 	}
 
+	// 1b-A2A. Delegation chain (W4.2): if X-Kernel-Parent-Decision-Id is present
+	// this action was delegated by another agent's decision. resolveDelegation
+	// looks the parent up, enforces same-tenant + the depth cap, and returns the
+	// linkage to stamp on this request's verdict rows. del is nil for the ordinary
+	// single-agent flow. A reject is caller-identical for not-found and
+	// cross-tenant (no existence fingerprinting — lessons.md #53); only the
+	// internal audit event distinguishes them.
+	del, delReject := h.resolveDelegation(r, agent.CustomerID)
+	if delReject != nil {
+		audit.Log(audit.AuditEntry{
+			Event: delReject.Event, ChainID: chainID, AgentID: agent.ID,
+			CustomerID: agent.CustomerID, WorkspaceID: workspaceID,
+			Action: req.Action, Result: delReject.Msg, Tags: delReject.Tags,
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(delReject.Status)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: delReject.Msg})
+		return
+	}
+
 	// 1c. Get Governance Layers (GR -> CG -> Policy)
 	policies := h.Engine.GetPoliciesForAgent(agent.ID)
 	if len(policies) == 0 {
@@ -173,6 +193,14 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 	}
 	pol := policies[0]                 // Use first policy for Layer 1 & 2 legacy lookups
 	policyAnchors = pol.RegulatoryRefs // W1.11 — anchors now in scope for all downstream audit events
+	if del != nil {
+		// A2A (W4.2): the delegated action's regulatory framing is the UNION of
+		// the parent decision's anchors and this child policy's — so the chain is
+		// demonstrably annotated end-to-end. Stamped onto every downstream audit
+		// row via policyAnchors; the verdict row also carries the parent linkage
+		// (see del.stamp below).
+		policyAnchors = unionAnchors(del.ParentAnchors, policyAnchors)
+	}
 
 	// Audit: Authentication
 	audit.Log(audit.AuditEntry{
@@ -470,14 +498,16 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		} else {
 			denyRationale = governance.DefaultDeny(req.Action)
 		}
-		audit.Log(audit.AuditEntry{
+		denyRow := audit.AuditEntry{
 			Event: audit.EventTokenDenied, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 			Action: req.Action, Amount: amount, Currency: currency,
 			ReasoningTrace: req.ReasoningTrace, Result: policyRes.DenialReason,
 			Alternatives: evaluatedAlts,
 			Rationale:    &denyRationale,
 			Context:      actionCtx,
-		})
+		}
+		del.stamp(&denyRow) // A2A (W4.2) — chain a delegated DENY to its parent
+		audit.Log(denyRow)
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(AgentActionResponse{
@@ -519,7 +549,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 		// ADR-0002 — Layer-3 HITL escalation (GOV-P-01, REQUIRE_HUMAN verdict).
 		escalationRationale := governance.PolicyRequireHuman(req.Action, policyRes.DenialReason)
-		audit.Log(audit.AuditEntry{
+		escalatedRow := audit.AuditEntry{
 			Event: audit.EventEscalated, ChainID: chainID, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
 			Action: req.Action, Amount: amount, Currency: currency,
 			Result:         fmt.Sprintf("approval_required: id %s", pending.ID),
@@ -527,7 +557,9 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			DurationMs: time.Since(startTime).Milliseconds(),
 			Rationale:  &escalationRationale,
 			Context:    actionCtx,
-		})
+		}
+		del.stamp(&escalatedRow) // A2A (W4.2) — chain a delegated REQUIRE_HUMAN to its parent
+		audit.Log(escalatedRow)
 
 		// Sprint 03 §2 / ADR-0007 — email the customer's admins about the
 		// pending approval. Dispatcher Send* is itself async; helper just
@@ -591,6 +623,10 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		tokenIssued.ApprovedFingerprint = approvedFP[:]
 		tokenIssued.FingerprintInputs = fpInputs
 	}
+	// A2A (W4.2): stamp the parent linkage onto the ALLOW decision row — this is
+	// the row returned to the caller as decision_id and the chain node the
+	// recursive chain-walk (#14) follows via parent_audit_id. No-op when del==nil.
+	del.stamp(&tokenIssued)
 	audit.Log(tokenIssued)
 
 	// Overage tagging: any successful executed-action under Pro tier overage

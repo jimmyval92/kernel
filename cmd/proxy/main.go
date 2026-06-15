@@ -277,6 +277,10 @@ func main() {
 	// the dashboard. Scope check + rate-limit live inside the handler.
 	http.HandleFunc("/api/audit/stream", pHandler.HandleAuditStream)
 	http.HandleFunc("/api/audit/get", auth.AuthMiddleware(pHandler.HandleGetAuditLog))
+	// W4.2 — A2A/reconciliation chain view: the delegation subtree rooted at a
+	// decision id, JWT-scoped to the caller's tenant (recursive CTE pins
+	// customer_id at every level).
+	http.HandleFunc("/api/audit/chain", auth.AuthMiddleware(pHandler.HandleAuditChain))
 	http.HandleFunc("/api/audit/report", auth.AuthMiddleware(pHandler.HandleAuditReport))
 	http.HandleFunc("/api/audit/tag", auth.AuthMiddleware(pHandler.HandleToggleAuditTag))
 	http.HandleFunc("/api/approvals", auth.AuthMiddleware(pHandler.HandleListApprovals))

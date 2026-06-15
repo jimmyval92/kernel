@@ -613,6 +613,38 @@ func (h *ProxyHandler) HandleUpdateTheme(w http.ResponseWriter, r *http.Request)
 	w.WriteHeader(http.StatusOK)
 }
 
+// HandleGetCustomer serves GET /api/customer — the authenticated customer's own
+// account record, used by the dashboard's Business Profile + Billing cards and
+// the theme selector. JWT-authenticated and customer-scoped: the tenant comes
+// from the JWT (auth.CustomerIDKey), never a header or query param.
+//
+// Returns a deliberate PROJECTION, not the raw Customer struct — webhook
+// secrets, signing public keys, and admin-lifecycle fields never cross to the
+// client. Only the fields the dashboard actually reads are exposed.
+func (h *ProxyHandler) HandleGetCustomer(w http.ResponseWriter, r *http.Request) {
+	customerID, _ := r.Context().Value(auth.CustomerIDKey).(string)
+	if customerID == "" {
+		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+
+	cust, err := h.CustomerStore.GetCustomer(customerID)
+	if err != nil || cust == nil {
+		http.Error(w, "Customer not found", http.StatusNotFound)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{
+		"id":              cust.ID,
+		"name":            cust.Name,
+		"phone":           cust.Phone,
+		"plan_tier":       cust.PlanTier,
+		"dashboard_theme": cust.DashboardTheme,
+		"created_at":      cust.CreatedAt.Format(time.RFC3339),
+	})
+}
+
 // HandleForgotPassword issues a password-reset email (Sprint 03 §2 / ADR-0007).
 //
 //	POST /api/auth/forgot-password   { "email": "..." }

@@ -114,6 +114,7 @@ func main() {
 		}
 	})
 	http.HandleFunc("/api/customers/team/delete", auth.AuthMiddleware(pHandler.HandleDeleteUser))
+	http.HandleFunc("/api/customer", auth.AuthMiddleware(pHandler.HandleGetCustomer))
 	http.HandleFunc("/api/customers/theme", auth.AuthMiddleware(pHandler.HandleUpdateTheme))
 	http.HandleFunc("/api/customers/keys", auth.AuthMiddleware(pHandler.HandleRegisterKey))
 	http.HandleFunc("/api/auth/login", pHandler.HandleLogin)

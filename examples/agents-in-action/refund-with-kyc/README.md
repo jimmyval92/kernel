@@ -38,12 +38,11 @@ returns the whole tree — that's what `run.py` prints at the end.
 `acme` demo business per the [agents-in-action README §1](../README.md). You
 need `admin@acme.com` / `demopass12` (the chain query authenticates as admin).
 
-**2. SDK with `delegate()`.** This demo needs the Kernel Python SDK build that
-includes `Kernel.delegate()` (A2A, W4.2). If your pinned `onkernel` predates it,
-install the local checkout editable:
+**2. Install deps.** The pinned `onkernel` SDK already includes
+`Kernel.delegate()` (A2A, W4.2), so a plain sync is enough:
 
 ```bash
-uv pip install -e /path/to/kernel-python      # provides Kernel.delegate()
+uv sync      # onkernel @ kernel-python 1d59113 — has delegate()
 ```
 
 **3. Seed the two agents** (writes `.agents.json`):

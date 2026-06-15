@@ -19,7 +19,7 @@ dependencies = [
 requires-dist = [
     { name = "anthropic", specifier = ">=0.30.0,<1.0.0" },
     { name = "httpx", specifier = ">=0.27.0" },
-    { name = "onkernel", git = "https://github.com/onkernel-ai/kernel-python.git?rev=a58ccc0" },
+    { name = "onkernel", git = "https://github.com/onkernel-ai/kernel-python.git?rev=1d59113" },
     { name = "pydantic", specifier = ">=2.5.0" },
     { name = "pydantic-ai", specifier = ">=0.1.0,<0.2.0" },
     { name = "python-dotenv", specifier = ">=1.0.0" },
@@ -878,8 +878,8 @@ wheels = [
 
 [[package]]
 name = "onkernel"
-version = "0.1.0"
-source = { git = "https://github.com/onkernel-ai/kernel-python.git?rev=a58ccc0#a58ccc0c5dc840a5637d9c57f793adbaac1667a2" }
+version = "0.2.0"
+source = { git = "https://github.com/onkernel-ai/kernel-python.git?rev=1d59113#1d59113b8ecb37d0ac29329e5d3f42befb219edc" }
 dependencies = [
     { name = "httpx" },
 ]

@@ -20,7 +20,7 @@ readme = "README.md"
 # rather than a PyPI version because the package is pre-publication as of this PR.
 # Update the @rev when a tagged release lands on PyPI (then drop `git+https://…`).
 dependencies = [
-    "onkernel @ git+https://github.com/onkernel-ai/kernel-python.git@a58ccc0",
+    "onkernel @ git+https://github.com/onkernel-ai/kernel-python.git@1d59113",
     "pydantic-ai>=0.1.0,<0.2.0",
     "anthropic>=0.30.0,<1.0.0",
     "httpx>=0.27.0",

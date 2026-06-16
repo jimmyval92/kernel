@@ -10,8 +10,8 @@ import (
 )
 
 type Agent struct {
-	ID             string   `json:"id"`
-	CustomerID     string   `json:"customer_id,omitempty"`
+	ID         string `json:"id"`
+	CustomerID string `json:"customer_id,omitempty"`
 	// WorkspaceID is the sandbox-or-prod workspace this agent belongs to.
 	// Nullable in the DB (workspace_id is nullable on agents until PR3 NOT
 	// NULL flip). API-key namespacing (PR2 step B4) routes the agent to the
@@ -26,6 +26,13 @@ type Agent struct {
 	// pre-existing key + every new key whose creation request omits scopes
 	// grandfathers into full_access (no behaviour change vs pre-§6).
 	Scopes []string `json:"scopes,omitempty"`
+	// A2A static topology (migration 000042). IsOrchestrator marks an agent that
+	// delegates to others; OrchestratorID is the orchestrator a child acts under.
+	// Standalone agents leave both empty/false. This is the DECLARED hierarchy
+	// (drives the registry topology view + scope checks) — distinct from the
+	// runtime per-decision delegation evidence on audit_events.
+	IsOrchestrator bool   `json:"is_orchestrator,omitempty"`
+	OrchestratorID string `json:"orchestrator_id,omitempty"`
 }
 
 // Scope vocabulary. Centralised so handlers + migrations + docs stay in sync.

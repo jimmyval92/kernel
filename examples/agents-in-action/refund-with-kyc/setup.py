@@ -46,11 +46,27 @@ def _login(base: str, email: str, password: str) -> str:
     return token
 
 
-def _register(base: str, token: str, agent_id: str, name: str, policy: dict) -> None:
+def _register(
+    base: str,
+    token: str,
+    agent_id: str,
+    name: str,
+    policy: dict,
+    is_orchestrator: bool = False,
+    orchestrator_id: str = "",
+) -> str:
+    # The register endpoint reads `id` / `name` (not agent_id/agent_name).
+    # is_orchestrator / orchestrator_id declare the A2A topology so the Agent
+    # Registry renders the orchestrator → child relationship.
+    body = {"id": agent_id, "name": name, "policy": policy}
+    if is_orchestrator:
+        body["is_orchestrator"] = True
+    if orchestrator_id:
+        body["orchestrator_id"] = orchestrator_id
     r = httpx.post(
         f"{base}/api/agents/register",
         headers={"Authorization": f"Bearer {token}"},
-        json={"agent_id": agent_id, "agent_name": name, "policy": policy},
+        json=body,
         timeout=10.0,
     )
     if r.status_code not in (200, 201):
@@ -75,8 +91,10 @@ def main() -> None:
     orch_policy = json.loads((_HERE / "policies" / "orchestrator.json").read_text())
     kyc_policy = json.loads((_HERE / "policies" / "kyc.json").read_text())
 
-    orch_key = _register(args.base_url, token, "refund-orchestrator", "Refund Orchestrator", orch_policy)
-    kyc_key = _register(args.base_url, token, "kyc-worker", "KYC Worker", kyc_policy)
+    # Declare the topology: refund-orchestrator is the orchestrator; kyc-worker
+    # is its child (renders as connected squares in the Agent Registry).
+    orch_key = _register(args.base_url, token, "refund-orchestrator", "Refund Orchestrator", orch_policy, is_orchestrator=True)
+    kyc_key = _register(args.base_url, token, "kyc-worker", "KYC Worker", kyc_policy, orchestrator_id="refund-orchestrator")
 
     out = {
         "customer_id": args.customer_id,

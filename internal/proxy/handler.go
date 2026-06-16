@@ -195,4 +195,9 @@ type RegistrationRequest struct {
 	// back-compat default {full_access}. Use {"audit:read"} to mint a
 	// SIEM-only credential customers point at GET /api/audit/stream.
 	Scopes []string `json:"scopes,omitempty"`
+	// A2A static topology (migration 000042). Declare an orchestrator with
+	// is_orchestrator=true; declare a child by setting orchestrator_id to its
+	// orchestrator's agent id. Omit both for a standalone agent.
+	IsOrchestrator bool   `json:"is_orchestrator,omitempty"`
+	OrchestratorID string `json:"orchestrator_id,omitempty"`
 }

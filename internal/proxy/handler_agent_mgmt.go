@@ -117,11 +117,13 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 		scopes = []string{identity.ScopeFullAccess}
 	}
 	newAgent := identity.Agent{
-		ID:          req.ID,
-		Name:        req.Name,
-		WorkspaceID: workspaceID,
-		KeyHash:     keyHash,
-		Scopes:      scopes,
+		ID:             req.ID,
+		Name:           req.Name,
+		WorkspaceID:    workspaceID,
+		KeyHash:        keyHash,
+		Scopes:         scopes,
+		IsOrchestrator: req.IsOrchestrator,
+		OrchestratorID: req.OrchestratorID,
 	}
 	if err := h.AgentStore.Register(newAgent, customerID); err != nil {
 		http.Error(w, "Failed to register agent: "+err.Error(), http.StatusInternalServerError)

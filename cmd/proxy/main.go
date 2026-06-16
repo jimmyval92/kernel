@@ -96,6 +96,8 @@ func main() {
 			pHandler.HandleAttachPolicy(w, r)
 		} else if strings.HasSuffix(r.URL.Path, "/governance") {
 			pHandler.HandleUpdateGovernance(w, r)
+		} else if strings.HasSuffix(r.URL.Path, "/block") {
+			pHandler.HandleSetAgentLifecycle(w, r)
 		} else {
 			http.NotFound(w, r)
 		}

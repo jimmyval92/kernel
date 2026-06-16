@@ -14,6 +14,74 @@ import (
 	"github.com/onkernel/kernel/internal/webhook"
 )
 
+// HandleSetAgentLifecycle handles POST /api/agents/{id}/block — the operator's
+// flag/block controls (A2A lifecycle). JWT-authenticated and tenant-scoped: the
+// agent must belong to the caller's customer (404 otherwise, no existence leak).
+// Body: {"blocked": bool, "flagged": bool} — both optional pointers, so a caller
+// can set either independently. Blocking revokes authorization at the proxy
+// gate; unflagging clears the auto-set scope-violation annotation after review.
+func (h *ProxyHandler) HandleSetAgentLifecycle(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	claims, ok := h.requireJWT(w, r)
+	if !ok {
+		return
+	}
+	customerID := claims.CustomerID
+
+	// /api/agents/{id}/block → {id}
+	path := strings.TrimPrefix(r.URL.Path, "/api/agents/")
+	agentID := strings.TrimSuffix(path, "/block")
+	if agentID == "" || strings.Contains(agentID, "/") {
+		http.Error(w, "Invalid agent id", http.StatusBadRequest)
+		return
+	}
+	if !h.AgentStore.AgentBelongsTo(agentID, customerID) {
+		http.Error(w, "Not found", http.StatusNotFound) // no cross-tenant existence leak
+		return
+	}
+
+	var body struct {
+		Blocked *bool `json:"blocked"`
+		Flagged *bool `json:"flagged"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+		http.Error(w, "Invalid request body", http.StatusBadRequest)
+		return
+	}
+
+	if body.Blocked != nil {
+		if err := h.AgentStore.SetBlocked(agentID, *body.Blocked); err != nil {
+			http.Error(w, "Failed to update agent", http.StatusInternalServerError)
+			return
+		}
+		verb := "unblocked"
+		if *body.Blocked {
+			verb = "blocked"
+		}
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventAgentBlocked, AgentID: agentID, CustomerID: customerID,
+			DecisionSource: "manual", Approver: claims.Email,
+			Result: "agent " + verb + " by operator", Tags: []string{"lifecycle", verb},
+		})
+	}
+	if body.Flagged != nil {
+		reason := ""
+		if *body.Flagged {
+			reason = "manually flagged by operator"
+		}
+		if err := h.AgentStore.SetFlag(agentID, reason, *body.Flagged); err != nil {
+			http.Error(w, "Failed to update agent", http.StatusInternalServerError)
+			return
+		}
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]interface{}{"id": agentID, "blocked": body.Blocked, "flagged": body.Flagged})
+}
+
 func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)

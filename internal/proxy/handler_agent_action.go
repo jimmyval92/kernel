@@ -54,6 +54,19 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	// A2A lifecycle: an authorization-blocked agent is refused at the gate. The
+	// agent can keep running externally, but cannot get a decision through Kernel.
+	if agent.Blocked {
+		audit.Log(audit.AuditEntry{
+			Event: audit.EventAgentBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID,
+			Result: "agent blocked by operator", Tags: []string{"blocked"},
+		})
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		json.NewEncoder(w).Encode(AgentActionResponse{Status: "blocked", Reason: "Agent has been blocked"})
+		return
+	}
+
 	// 2. Parse Body
 	var req AgentActionRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -508,6 +521,22 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		}
 		del.stamp(&denyRow) // A2A (W4.2) — chain a delegated DENY to its parent
 		audit.Log(denyRow)
+
+		// A2A scope violation: this DENY happened under a delegation — an
+		// orchestrator ordered a child to do something the child's own policy
+		// forbids. Durably FLAG the child (annotation only; we don't stop the
+		// external agent) and record the violation against the orchestrator.
+		if del != nil {
+			reason := fmt.Sprintf("delegated action %q denied by policy (delegated by %s)", req.Action, del.ParentAgentID)
+			if ferr := h.AgentStore.SetFlag(agent.ID, reason, true); ferr != nil {
+				slog.Warn("a2a: failed to flag agent on scope violation", "agent_id", agent.ID, "error", ferr)
+			}
+			audit.Log(audit.AuditEntry{
+				Event: audit.EventA2AScopeViolation, ChainID: chainID, AgentID: agent.ID,
+				CustomerID: agent.CustomerID, WorkspaceID: agent.WorkspaceID, RegulatoryAnchor: policyAnchors,
+				Action: req.Action, Result: reason, Tags: []string{"a2a", "scope_violation", "flagged"},
+			})
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusForbidden)
 		json.NewEncoder(w).Encode(AgentActionResponse{

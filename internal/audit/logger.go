@@ -42,6 +42,12 @@ const (
 	// cross-tenant (no existence fingerprinting — lessons.md #53).
 	EventA2AParentNotFound Event = "a2a_parent_not_found"
 	EventA2ADepthExceeded  Event = "a2a_depth_exceeded"
+	// A2A agent lifecycle (Hugo ask). EventA2AScopeViolation fires when an
+	// orchestrator delegates an action a child's own policy denies (the child is
+	// auto-flagged). EventAgentBlocked fires when an authorization-blocked agent
+	// is refused at the proxy gate.
+	EventA2AScopeViolation Event = "a2a_scope_violation"
+	EventAgentBlocked      Event = "agent_blocked"
 	EventAnomaly           Event = "anomaly_detected"
 	EventIntentDrift       Event = "intent_drift"
 	EventPIIDetected       Event = "pii_detected"

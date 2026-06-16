@@ -33,6 +33,14 @@ type Agent struct {
 	// runtime per-decision delegation evidence on audit_events.
 	IsOrchestrator bool   `json:"is_orchestrator,omitempty"`
 	OrchestratorID string `json:"orchestrator_id,omitempty"`
+	// A2A agent lifecycle (migration 000043). Flagged is a durable annotation —
+	// set automatically when an orchestrator pushes a delegated child past its
+	// own policy (a2a_scope_violation); it does NOT stop the agent. Blocked is
+	// authorization revocation: a blocked agent is denied at the proxy gate (it
+	// can keep running externally but can't get a decision through Kernel).
+	Flagged    bool   `json:"flagged,omitempty"`
+	FlagReason string `json:"flag_reason,omitempty"`
+	Blocked    bool   `json:"blocked,omitempty"`
 }
 
 // Scope vocabulary. Centralised so handlers + migrations + docs stay in sync.
@@ -73,6 +81,10 @@ type AgentStore interface {
 	// callers can return 404 without leaking the agent's existence across
 	// tenants. Used by tenant-isolation checks on agent-scoped endpoints.
 	AgentBelongsTo(agentID, customerID string) bool
+	// SetFlag sets/clears the durable scope-violation annotation (A2A).
+	SetFlag(agentID, reason string, flagged bool) error
+	// SetBlocked sets/clears the proxy-gate authorization block (A2A).
+	SetBlocked(agentID string, blocked bool) error
 }
 
 type InMemoryAgentStore struct {
@@ -213,6 +225,21 @@ func (s *InMemoryAgentStore) ListByCustomer(customerID string) []Agent {
 		}
 	}
 	return list
+}
+
+func (s *InMemoryAgentStore) SetFlag(agentID, reason string, flagged bool) error {
+	if a, ok := s.agents[agentID]; ok {
+		a.Flagged = flagged
+		a.FlagReason = reason
+	}
+	return nil
+}
+
+func (s *InMemoryAgentStore) SetBlocked(agentID string, blocked bool) error {
+	if a, ok := s.agents[agentID]; ok {
+		a.Blocked = blocked
+	}
+	return nil
 }
 
 // AgentBelongsTo reports whether agentID is owned by customerID.

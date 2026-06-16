@@ -26,7 +26,7 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 		return nil, errors.New("missing API key")
 	}
 
-	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes, is_orchestrator, orchestrator_id FROM agents")
+	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes, is_orchestrator, orchestrator_id, flagged, flag_reason, blocked FROM agents")
 	if err != nil {
 		return nil, err
 	}
@@ -40,11 +40,11 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 
 	for rows.Next() {
 		var id, name, keyHash, customerID string
-		var workspaceID, orchestratorID sql.NullString
-		var isOrchestrator bool
+		var workspaceID, orchestratorID, flagReason sql.NullString
+		var isOrchestrator, flagged, blocked bool
 		var policyJson []byte
 		var scopes pq.StringArray
-		if err := rows.Scan(&id, &name, &keyHash, &policyJson, &customerID, &workspaceID, &scopes, &isOrchestrator, &orchestratorID); err != nil {
+		if err := rows.Scan(&id, &name, &keyHash, &policyJson, &customerID, &workspaceID, &scopes, &isOrchestrator, &orchestratorID, &flagged, &flagReason, &blocked); err != nil {
 			continue
 		}
 
@@ -60,12 +60,17 @@ func (s *PgAgentStore) Authenticate(apiKey string) (*Agent, error) {
 				KeyHash:        keyHash,
 				Scopes:         []string(scopes),
 				IsOrchestrator: isOrchestrator,
+				Flagged:        flagged,
+				Blocked:        blocked,
 			}
 			if workspaceID.Valid {
 				a.WorkspaceID = workspaceID.String
 			}
 			if orchestratorID.Valid {
 				a.OrchestratorID = orchestratorID.String
+			}
+			if flagReason.Valid {
+				a.FlagReason = flagReason.String
 			}
 			// Defensive: log if the key's env prefix disagrees with the
 			// stored workspace kind. We don't refuse the request — the DB is
@@ -119,7 +124,7 @@ func (s *PgAgentStore) Register(agent Agent, customerID string) error {
 }
 
 func (s *PgAgentStore) List() []Agent {
-	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes, is_orchestrator, orchestrator_id FROM agents")
+	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes, is_orchestrator, orchestrator_id, flagged, flag_reason, blocked FROM agents")
 	if err != nil {
 		return []Agent{}
 	}
@@ -129,15 +134,18 @@ func (s *PgAgentStore) List() []Agent {
 	for rows.Next() {
 		var a Agent
 		var policyJson []byte
-		var workspaceID, orchestratorID sql.NullString
+		var workspaceID, orchestratorID, flagReason sql.NullString
 		var scopes pq.StringArray
-		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID, &scopes, &a.IsOrchestrator, &orchestratorID); err == nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID, &scopes, &a.IsOrchestrator, &orchestratorID, &a.Flagged, &flagReason, &a.Blocked); err == nil {
 			a.Scopes = []string(scopes)
 			if workspaceID.Valid {
 				a.WorkspaceID = workspaceID.String
 			}
 			if orchestratorID.Valid {
 				a.OrchestratorID = orchestratorID.String
+			}
+			if flagReason.Valid {
+				a.FlagReason = flagReason.String
 			}
 			var p struct {
 				Permissions struct {
@@ -172,8 +180,23 @@ func (s *PgAgentStore) AgentBelongsTo(agentID, customerID string) bool {
 	return exists
 }
 
+// SetFlag sets/clears the durable scope-violation annotation on an agent.
+func (s *PgAgentStore) SetFlag(agentID, reason string, flagged bool) error {
+	_, err := s.db.Exec(
+		`UPDATE agents SET flagged = $2, flag_reason = $3 WHERE id = $1`,
+		agentID, flagged, database.NullString(reason),
+	)
+	return err
+}
+
+// SetBlocked sets/clears the proxy-gate authorization block on an agent.
+func (s *PgAgentStore) SetBlocked(agentID string, blocked bool) error {
+	_, err := s.db.Exec(`UPDATE agents SET blocked = $2 WHERE id = $1`, agentID, blocked)
+	return err
+}
+
 func (s *PgAgentStore) ListByCustomer(customerID string) []Agent {
-	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes, is_orchestrator, orchestrator_id FROM agents WHERE customer_id = $1", customerID)
+	rows, err := s.db.Query("SELECT id, name, key_hash, policy_json, customer_id, workspace_id, scopes, is_orchestrator, orchestrator_id, flagged, flag_reason, blocked FROM agents WHERE customer_id = $1", customerID)
 	if err != nil {
 		return []Agent{}
 	}
@@ -183,15 +206,18 @@ func (s *PgAgentStore) ListByCustomer(customerID string) []Agent {
 	for rows.Next() {
 		var a Agent
 		var policyJson []byte
-		var workspaceID, orchestratorID sql.NullString
+		var workspaceID, orchestratorID, flagReason sql.NullString
 		var scopes pq.StringArray
-		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID, &scopes, &a.IsOrchestrator, &orchestratorID); err == nil {
+		if err := rows.Scan(&a.ID, &a.Name, &a.KeyHash, &policyJson, &a.CustomerID, &workspaceID, &scopes, &a.IsOrchestrator, &orchestratorID, &a.Flagged, &flagReason, &a.Blocked); err == nil {
 			a.Scopes = []string(scopes)
 			if workspaceID.Valid {
 				a.WorkspaceID = workspaceID.String
 			}
 			if orchestratorID.Valid {
 				a.OrchestratorID = orchestratorID.String
+			}
+			if flagReason.Valid {
+				a.FlagReason = flagReason.String
 			}
 			var p struct {
 				Permissions struct {

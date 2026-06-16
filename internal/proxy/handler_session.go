@@ -31,6 +31,11 @@ func (h *ProxyHandler) HandleCreateSession(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "Unauthorised", http.StatusUnauthorized)
 		return
 	}
+	if agent.Blocked {
+		audit.Log(audit.AuditEntry{Event: audit.EventAgentBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, Result: "agent blocked by operator", Tags: []string{"blocked"}})
+		http.Error(w, "Agent has been blocked", http.StatusForbidden)
+		return
+	}
 
 	// #17 — honor the admin/activation gate at session creation too, so a
 	// blocked or unactivated customer can't even open a session on the 3-step
@@ -114,6 +119,11 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		audit.Log(audit.AuditEntry{Event: audit.EventTokenDenied, ChainID: chainID, Result: err.Error()})
 		http.Error(w, "Unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if agent.Blocked {
+		audit.Log(audit.AuditEntry{Event: audit.EventAgentBlocked, AgentID: agent.ID, CustomerID: agent.CustomerID, ChainID: chainID, Result: "agent blocked by operator", Tags: []string{"blocked"}})
+		http.Error(w, "Agent has been blocked", http.StatusForbidden)
 		return
 	}
 

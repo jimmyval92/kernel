@@ -370,11 +370,18 @@ func (h *ProxyHandler) HandleAuditReport(w http.ResponseWriter, r *http.Request)
 	if format == "" {
 		format = compliance.FormatGeneral
 	}
-	if format != compliance.FormatGeneral {
-		writeReportError(w, http.StatusBadRequest, "unsupported format; only 'general' is available in v1")
+	wantCSV := q.Get("as") == "csv" || strings.Contains(r.Header.Get("Accept"), "text/csv")
+
+	// Regulatory exports (format=gdpr|eu_ai_act|dora) are trail-wide and
+	// framework-shaped — a different path from the task/agent scopes below.
+	if compliance.IsRegulatoryFormat(format) {
+		h.handleRegulatoryExport(w, r, customerID, format, wantCSV)
 		return
 	}
-	wantCSV := q.Get("as") == "csv" || strings.Contains(r.Header.Get("Accept"), "text/csv")
+	if format != compliance.FormatGeneral {
+		writeReportError(w, http.StatusBadRequest, "unsupported format; use general, gdpr, eu_ai_act, or dora")
+		return
+	}
 
 	var (
 		report   compliance.Report
@@ -457,6 +464,79 @@ func (h *ProxyHandler) HandleAuditReport(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(report)
+}
+
+// handleRegulatoryExport serves the trail-wide, framework-shaped exports
+// (format=gdpr|eu_ai_act|dora). It pulls the customer's audit trail in a date
+// window (default last 90 days; override with from/to=YYYY-MM-DD), keeps the
+// events that framework cares about, reshapes the columns to that framework's
+// language, and stamps the citation header + chain attestation. JWT-scoped:
+// the trail query is bound to the caller's customer.
+func (h *ProxyHandler) handleRegulatoryExport(w http.ResponseWriter, r *http.Request, customerID, format string, wantCSV bool) {
+	q := r.URL.Query()
+
+	now := time.Now().UTC()
+	from := now.AddDate(0, 0, -90)
+	if v := q.Get("from"); v != "" {
+		t, err := time.Parse("2006-01-02", v)
+		if err != nil {
+			writeReportError(w, http.StatusBadRequest, "from must be YYYY-MM-DD")
+			return
+		}
+		from = t.UTC()
+	}
+	// `to` is inclusive of the named day → query upper bound is the next midnight.
+	to := now.AddDate(0, 0, 1)
+	if v := q.Get("to"); v != "" {
+		t, err := time.Parse("2006-01-02", v)
+		if err != nil {
+			writeReportError(w, http.StatusBadRequest, "to must be YYYY-MM-DD")
+			return
+		}
+		to = t.UTC().AddDate(0, 0, 1)
+	}
+	if !to.After(from) {
+		writeReportError(w, http.StatusBadRequest, "to must be on or after from")
+		return
+	}
+
+	entries, err := h.AuditStore.ListByCustomerRange(customerID, from, to, 10000)
+	if err != nil {
+		writeReportError(w, http.StatusInternalServerError, "failed to load audit trail")
+		return
+	}
+
+	report, ok := compliance.RenderRegulatoryReport(customerID, format, from, to, now, entries)
+	if !ok {
+		writeReportError(w, http.StatusBadRequest, "unknown regulatory framework")
+		return
+	}
+
+	// A regulatory export must carry the same tamper-evidence proof as the
+	// task/agent reports — never claim integrity we haven't checked.
+	att, attErr := h.buildAttestation(customerID)
+	if attErr != nil {
+		writeReportError(w, http.StatusInternalServerError, "failed to verify audit chain for attestation")
+		return
+	}
+	report.Attestation = &att
+
+	filename := "kernel-" + format + "-export-" + from.Format("2006-01-02") + "-to-" + to.AddDate(0, 0, -1).Format("2006-01-02")
+
+	if wantCSV {
+		csvBytes, err := compliance.ToRegulatoryCSV(report)
+		if err != nil {
+			writeReportError(w, http.StatusInternalServerError, "failed to serialize CSV")
+			return
+		}
+		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+		w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+".csv\"")
+		w.Write(csvBytes)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Content-Disposition", "attachment; filename=\""+filename+".json\"")
 	json.NewEncoder(w).Encode(report)
 }
 

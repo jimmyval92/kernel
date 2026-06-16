@@ -87,6 +87,61 @@ func ToCSV(rep Report) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// ToRegulatoryCSV serializes a framework-shaped regulatory report as RFC-4180
+// CSV: a `#`-prefixed self-describing header (framework, citations, disclaimer,
+// window, attestation) above a table whose columns are the framework's own
+// column set, in order. Mirrors ToCSV's comment-block convention so the same
+// downstream readers (csv.Reader.Comment='#') work for both.
+func ToRegulatoryCSV(rep RegulatoryReport) ([]byte, error) {
+	var buf bytes.Buffer
+
+	line := func(k, v string) {
+		if v != "" {
+			fmt.Fprintf(&buf, "# %s: %s\n", k, v)
+		}
+	}
+	buf.WriteString("# Kernel Regulatory Export\n")
+	line("framework", rep.Framework)
+	line("framework_name", rep.FrameworkName)
+	for _, c := range rep.Citations {
+		line("citation", c)
+	}
+	line("disclaimer", rep.Disclaimer)
+	line("customer_id", rep.CustomerID)
+	line("generated_at", rep.GeneratedAt)
+	line("window_from", rep.From)
+	line("window_to", rep.To)
+	line("event_count", strconv.Itoa(rep.EventCount))
+	if a := rep.Attestation; a != nil {
+		line("attestation.chain_intact", strconv.FormatBool(a.ChainIntact))
+		if !a.ChainIntact {
+			line("attestation.first_bad_seq", strconv.FormatInt(a.FirstBadSeq, 10))
+		}
+		line("attestation.rows_verified", strconv.Itoa(a.RowsVerified))
+		line("attestation.signing_key_fingerprint", a.SigningKeyFingerprint)
+		line("attestation.verified_at", a.VerifiedAt)
+	}
+
+	w := csv.NewWriter(&buf)
+	if err := w.Write(rep.Columns); err != nil {
+		return nil, err
+	}
+	for _, ev := range rep.Events {
+		row := make([]string, len(rep.Columns))
+		for i, c := range rep.Columns {
+			row[i] = ev[c]
+		}
+		if err := w.Write(row); err != nil {
+			return nil, err
+		}
+	}
+	w.Flush()
+	if err := w.Error(); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
 // writeCSVCommentBlock emits the leading `#`-prefixed metadata + attestation
 // lines for a report. Kept above the csv.Writer so the table itself stays
 // clean RFC-4180. Order is stable for downstream parsers that key on it.

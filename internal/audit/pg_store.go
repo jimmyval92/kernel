@@ -554,6 +554,38 @@ func (s *PgAuditStore) ChainFrom(customerID, rootID string) ([]AuditEntry, error
 	return entries, nil
 }
 
+// ListByCustomerRange returns the customer's audit events in [from, to)
+// (chronological ASC), capped at `limit` rows to bound a regulatory export.
+// Customer scoping lives in the WHERE clause, so a caller can only ever read
+// their own trail. Used by the regulatory compliance exports
+// (GET /api/audit/report?format=gdpr|eu_ai_act|dora).
+func (s *PgAuditStore) ListByCustomerRange(customerID string, from, to time.Time, limit int) ([]AuditEntry, error) {
+	if limit <= 0 {
+		limit = 10000
+	}
+	rows, err := s.db.Query(`
+		SELECT id, customer_id, workspace_id, chain_id, agent_id, event, action, amount, currency, reasoning_trace, result_json, tags, enforcement_refs, decision_source, approver, regulatory_anchor, rationale, context, created_at, parent_audit_id
+		FROM audit_events
+		WHERE customer_id = $1 AND created_at >= $2 AND created_at < $3
+		ORDER BY created_at ASC
+		LIMIT $4
+	`, customerID, from.UTC(), to.UTC(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var entries []AuditEntry
+	for rows.Next() {
+		e, scanErr := scanAuditRow(rows)
+		if scanErr != nil {
+			continue
+		}
+		entries = append(entries, e)
+	}
+	return entries, nil
+}
+
 // ListByAgentDate returns every audit event for one agent on one UTC calendar
 // day, chronological, scoped to the owning customer. `date` is YYYY-MM-DD; the
 // window is [date 00:00, date+1 00:00) in the DB's (UTC) timestamp space —

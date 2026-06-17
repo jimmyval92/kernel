@@ -130,7 +130,12 @@ help:
 # survives restarts). Without the key, the proxy generates an ephemeral one
 # and warns loudly — fine for dev, breaks chain integrity across restarts.
 # PLAYGROUND_ENABLED=true seeds the public sandbox tenant so /playground works.
-run:
+#
+# `run` depends on `stop` so every start FREES :8080/:8081 first — otherwise an
+# orphaned proxy from a previous run (go run's compiled child survives a Ctrl-C)
+# keeps the port, the new proxy silently fails to bind, and you see stale code.
+# The exit-trap below kills this run's proxy on Ctrl-C so it can't orphan itself.
+run: stop
 	@echo "Starting OnKernel (Proxy on 8080, Dashboard on 8081)..."
 	@if [ -f "$(AUDIT_KEY_PATH)" ]; then \
 	  echo "✓ loading audit signing key from $(AUDIT_KEY_PATH)"; \
@@ -144,6 +149,8 @@ run:
 	KERNEL_AUDIT_SIGNING_KEY_PRIVATE="$$KERNEL_AUDIT_SIGNING_KEY_PRIVATE" \
 	CORS_ORIGIN="http://localhost:8081" \
 	go run cmd/proxy/main.go -config config/vault.yaml & \
+	PROXY_PID=$$!; \
+	trap 'kill $$PROXY_PID 2>/dev/null; lsof -ti:8080 | xargs kill -9 2>/dev/null' EXIT INT TERM; \
 	cd /Users/jimmyvaldez/apps/kernel-dashboard && bun dev
 
 # ---------------------------------------------------------------------------

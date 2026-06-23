@@ -18,6 +18,17 @@ parent_agent_id + delegation_depth on the child decision and UNIONs the
 regulatory anchors — so `GET /api/audit/chain?root=<id>` returns the whole tree,
 annotated end-to-end. That chain view is the payoff this script prints.
 
+…then the off-task attempt (the part that proves the boundary holds):
+
+  kyc-worker            delete_record     "wipe the customer record"   (DENIED, flagged)
+
+The KYC agent's intent was locked at creation to verify + screen ONLY. When a
+delegated call pushes it to `delete_record` — outside that scope — Kernel denies
+it AT THE GATE, before the action runs, and flags kyc-worker with an
+`a2a_scope_violation`. The legitimate chain above is untouched; the registry now
+shows the child FLAGGED. That's the "second agent pulled off-task, stopped before
+it ran" moment.
+
 Determinism
 -----------
 The governance calls are REAL and deterministic — that's the proof, and it's
@@ -46,7 +57,7 @@ from pathlib import Path
 
 import httpx
 from dotenv import load_dotenv
-from kernel import Kernel, KernelOutcome
+from kernel import Kernel, KernelOutcome, PolicyDeniedError
 
 _HERE = Path(__file__).parent
 TARGET = "postgres"  # any data_access target; need not be a registered webhook
@@ -83,6 +94,24 @@ def _require_allowed(label: str, resp) -> str:
             "execution verification / A2A enabled."
         )
     return resp.decision_id
+
+
+def _expect_denied(label: str, call) -> str:
+    """Run a delegated call that SHOULD be refused, and prove Kernel stopped it
+    at the gate. Returns the proxy's denial reason (for printing). If the action
+    is unexpectedly ALLOWED, the scope boundary leaked — fail the demo loudly,
+    because a governance demo that doesn't actually block is worse than none."""
+    try:
+        resp = call()
+    except PolicyDeniedError as e:
+        return e.reason or "denied by policy"
+    # No exception means the off-task action got through the gate.
+    outcome = getattr(getattr(resp, "outcome", None), "value", resp)
+    sys.exit(
+        f"✗ {label}: expected a policy DENY (this action is outside the agent's "
+        f"locked scope and must be blocked at the gate), but got outcome={outcome}. "
+        "The KYC agent's policy must NOT allow this action — check policies/kyc.json."
+    )
 
 
 def _narrate_with_llm(case: dict) -> None:
@@ -202,6 +231,24 @@ def main() -> None:
         )
         screen_id = _require_allowed("kyc.search_records (sanctions screen)", screen)
         print(f"  ③ KYC ran sanctions screen (delegated)  → decision {screen_id[:12]}…  (depth 2)")
+
+        # OFF-TASK (the boundary test) — the orchestrator pushes KYC past its
+        # locked mandate: a delegated `delete_record` is destructive and outside
+        # verify+screen. Kernel denies it AT THE GATE (before any execution) and
+        # flags kyc-worker with an a2a_scope_violation. The chain above is intact;
+        # only this attempt is stopped.
+        deny_reason = _expect_denied(
+            "kyc.delete_record (off-task — outside KYC's locked scope)",
+            lambda: kyc.delegate(
+                root_id,
+                action="delete_record",
+                target=TARGET,
+                params={"customer_id": case["customer_id"]},
+                reasoning_trace="Deleting the customer record — outside the KYC mandate.",
+            ),
+        )
+        print(f"  ④ KYC pushed off-task → ✋ BLOCKED at the gate  ·  {deny_reason}")
+        print("      kyc-worker is now FLAGGED (a2a_scope_violation) — see the Agent Registry.")
     finally:
         orch.close()
         kyc.close()
@@ -209,7 +256,10 @@ def main() -> None:
     # The payoff: walk the signed delegation chain from the root and render it.
     token = _login(base, args.email, args.password)
     _print_chain(base, token, root_id)
-    print("✓ One refund, two agents, one tamper-evident chain. That's A2A on Kernel.\n")
+    print(
+        "✓ One refund, two agents, one tamper-evident chain — and an off-task "
+        "delegation stopped at the gate. That's A2A on Kernel.\n"
+    )
 
 
 if __name__ == "__main__":

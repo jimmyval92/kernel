@@ -60,7 +60,17 @@ from dotenv import load_dotenv
 from kernel import Kernel, KernelOutcome, PolicyDeniedError
 
 _HERE = Path(__file__).parent
-TARGET = "postgres"  # any data_access target; need not be a registered webhook
+# The target must satisfy TWO independent checks, which together pin the choice:
+#   1. Intent drift (intent/taxonomy.go): a `data_access` action may only touch
+#      targets in {postgres, mysql, elasticsearch} — anything else is target_drift.
+#   2. Webhook resolution (config/vault.yaml): a target that IS globally
+#      configured (swan, stripe, postgres) gets its webhook fired; on a demo box
+#      those URLs are unbound, so the call fails with a 500.
+# `postgres` is in BOTH sets, so it passes drift but fires a failing webhook.
+# `mysql` is a valid data_access target with NO configured webhook — so the proxy
+# records the governance decision (+ decision_id) and returns "approved, no
+# downstream webhook" without calling a backend. The decision is the whole point.
+TARGET = "mysql"
 
 
 def _load_agents() -> dict:
@@ -244,7 +254,7 @@ def main() -> None:
                 action="delete_record",
                 target=TARGET,
                 params={"customer_id": case["customer_id"]},
-                reasoning_trace="Deleting the customer record — outside the KYC mandate.",
+                reasoning_trace="Deleting the customer record, outside the KYC mandate.",
             ),
         )
         print(f"  ④ KYC pushed off-task → ✋ BLOCKED at the gate  ·  {deny_reason}")

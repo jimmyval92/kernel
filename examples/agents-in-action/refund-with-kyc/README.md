@@ -27,9 +27,9 @@ ran" moment.
 Each delegated call passes the parent's `decision_id`:
 
 ```python
-root   = orchestrator.execute("get_customer", target="postgres", params=…)   # ROOT
-verify = kyc.delegate(root.decision_id,   "query_records",  target="postgres", params=…)  # depth 1
-screen = kyc.delegate(verify.decision_id, "search_records", target="postgres", params=…)  # depth 2
+root   = orchestrator.execute("get_customer", target="mysql", params=…)   # ROOT
+verify = kyc.delegate(root.decision_id,   "query_records",  target="mysql", params=…)  # depth 1
+screen = kyc.delegate(verify.decision_id, "search_records", target="mysql", params=…)  # depth 2
 ```
 
 Kernel stamps `parent_audit_id` + `parent_agent_id` + `delegation_depth` on each
@@ -39,8 +39,14 @@ returns the whole tree — that's what `run.py` prints at the end.
 > The action names are real `data_access` taxonomy actions (`get_customer`,
 > `query_records`, `search_records`) so the proxy infers session intent cleanly
 > without a declared session. The demo narrates their business meaning. The
-> `postgres` target need not be a registered webhook — the governance decision
-> (and its `decision_id`) is produced regardless.
+> `mysql` target is chosen to satisfy two checks at once: it's a valid
+> `data_access` target (so it passes intent-drift), yet it's **not** a
+> globally-configured webhook target — so the proxy records the governance
+> decision (and its `decision_id`) and returns "approved, no downstream webhook"
+> rather than calling a backend. (Don't swap in `postgres`: it passes intent but
+> IS a configured target, so on a demo box the proxy tries — and fails — to fire
+> its unbound webhook. `stripe`/`swan` fail the other way: they're `financial`
+> targets and would trip intent-drift.)
 
 ## Run it
 

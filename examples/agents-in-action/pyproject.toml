@@ -16,16 +16,21 @@ readme = "README.md"
 # Bounds are tight enough to prevent silent breakage from upstream majors,
 # loose enough to let `uv sync` pick latest patch.
 #
-# `onkernel` is pinned to a specific commit on github.com/onkernel-ai/kernel-python
-# rather than a PyPI version because the package is pre-publication as of this PR.
-# Update the @rev when a tagged release lands on PyPI (then drop `git+https://…`).
+# `onkernel` now ships on PyPI (0.2.0). The earlier git+https pin (commit
+# 1d59113) was the same code; PyPI gets us the standard install story per
+# the refund-service demo spec ("pip install onkernel").
 dependencies = [
-    "onkernel @ git+https://github.com/onkernel-ai/kernel-python.git@1d59113",
+    "onkernel>=0.2.0,<0.3.0",
     "pydantic-ai>=0.1.0,<0.2.0",
     "anthropic>=0.30.0,<1.0.0",
     "httpx>=0.27.0",
     "pydantic>=2.5.0",
     "python-dotenv>=1.0.0",
+    # refund-service/ — FastAPI HTTP front-end the customer hits with their
+    # natural-language refund request. Pinned conservatively; only this
+    # sub-demo needs them.
+    "fastapi>=0.115.0,<1.0.0",
+    "uvicorn[standard]>=0.30.0,<1.0.0",
 ]
 
 [project.optional-dependencies]

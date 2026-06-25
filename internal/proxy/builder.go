@@ -18,6 +18,7 @@ import (
 	"github.com/onkernel/kernel/internal/email"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/integration"
+	"github.com/onkernel/kernel/internal/integration/notion"
 	"github.com/onkernel/kernel/internal/integration/slack"
 	"github.com/onkernel/kernel/internal/notification"
 	"github.com/onkernel/kernel/internal/plan"
@@ -249,6 +250,10 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	handler.SlackState = slackState
 	handler.SlackDispatcher = slackDispatcher
 	handler.SecretEnc = secretEnc
+
+	// Internal growth notifier (Notion-as-CRM). nil unless NOTION_TOKEN +
+	// NOTION_EVENTS_DB_ID are set — ships dormant, lights up when configured.
+	handler.NotionNotifier = notion.NewFromEnv()
 
 	// Sprint 03 §4 — outbound webhook fan-out. Store + dispatcher always
 	// wired; the worker only starts when SkipWebhookWorker is false (tests

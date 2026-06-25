@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onkernel/kernel/internal/auth"
+	"github.com/onkernel/kernel/internal/integration/notion"
 	"github.com/onkernel/kernel/internal/playground"
 )
 
@@ -72,6 +73,14 @@ func (h *ProxyHandler) HandlePlaygroundSignup(w http.ResponseWriter, r *http.Req
 	} else {
 		slog.Info("playground signup", "email", email, "ip", ip)
 	}
+
+	// Internal growth notifier — record the sandbox "try" in Notion-as-CRM.
+	// Anonymous (no business). Fire-and-forget; no-op unless configured.
+	h.NotionNotifier.Notify(notion.Event{
+		Type:  notion.EventSandboxTry,
+		Email: email,
+		When:  time.Now().UTC(),
+	})
 
 	// Issue a 1-hour ephemeral JWT scoped to the playground customer.
 	ttl := time.Hour

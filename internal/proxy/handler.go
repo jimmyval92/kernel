@@ -15,6 +15,7 @@ import (
 	"github.com/onkernel/kernel/internal/email"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/integration"
+	"github.com/onkernel/kernel/internal/integration/notion"
 	"github.com/onkernel/kernel/internal/integration/slack"
 	"github.com/onkernel/kernel/internal/notification"
 	"github.com/onkernel/kernel/internal/plan"
@@ -62,6 +63,11 @@ type ProxyHandler struct {
 	SlackOAuth       *slack.OAuthClient
 	SlackState       *slack.StateStore
 	SlackDispatcher  *slack.Dispatcher // dispatches Block Kit messages to Slack chat.postMessage; nil = use default
+
+	// Internal growth notifier (Notion-as-CRM). Records register / sandbox
+	// login / playground-try events as Notion rows. nil = unconfigured no-op;
+	// every call is fire-and-forget so it never blocks auth flows.
+	NotionNotifier *notion.Notifier
 	SecretEnc        *crypto.SecretEncrypter
 
 	// Sprint 03 §4 — outbound webhooks. Trigger sites call

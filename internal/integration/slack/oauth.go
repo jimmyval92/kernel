@@ -20,16 +20,16 @@ const defaultSlackBaseURL = "https://slack.com"
 // the only hook tests need; HTTPClient is exposed so callers can plug in
 // a transport with custom timeouts in unusual deploys.
 type OAuthClient struct {
-	App     *AppConfig
-	BaseURL string       // default: https://slack.com
+	App        *AppConfig
+	BaseURL    string       // default: https://slack.com
 	HTTPClient *http.Client // default: 10s-timeout client
 }
 
 // NewOAuthClient builds a client with production defaults.
 func NewOAuthClient(app *AppConfig) *OAuthClient {
 	return &OAuthClient{
-		App:     app,
-		BaseURL: defaultSlackBaseURL,
+		App:        app,
+		BaseURL:    defaultSlackBaseURL,
 		HTTPClient: &http.Client{Timeout: 10 * time.Second},
 	}
 }
@@ -76,9 +76,9 @@ type OAuthAccessResponse struct {
 // Errors surfaced by ExchangeCode + ValidateScopes. Distinct so handler
 // can map to the right HTTP status (OAuth-4/5/6 in QA's W1.9 test plan).
 var (
-	ErrOAuthExchange    = errors.New("slack oauth code exchange failed")
-	ErrOAuthMalformed   = errors.New("slack oauth response malformed")
-	ErrOAuthScopeDrift  = errors.New("slack returned fewer scopes than requested")
+	ErrOAuthExchange   = errors.New("slack oauth code exchange failed")
+	ErrOAuthMalformed  = errors.New("slack oauth response malformed")
+	ErrOAuthScopeDrift = errors.New("slack returned fewer scopes than requested")
 )
 
 // ExchangeCode posts the authorization code to oauth.v2.access. ctx must

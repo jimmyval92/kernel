@@ -122,7 +122,7 @@ func (h *ProxyHandler) HandleAdminActivate(w http.ResponseWriter, r *http.Reques
 	slog.Info("admin activated customer", "customer_id", customerID, "admin", admin)
 
 	// Sprint 03 §4 — emit customer.activated.
-	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerActivated, map[string]interface{}{
+	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerActivated, map[string]any{
 		"customer_id":  customerID,
 		"activated_by": admin,
 		"activated_at": time.Now().UTC().Format(time.RFC3339),
@@ -138,7 +138,7 @@ func (h *ProxyHandler) HandleAdminActivate(w http.ResponseWriter, r *http.Reques
 	// (operator mode) or call the still-exported customer.SeedSandbox helper.
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"status":      "activated",
 		"customer_id": customerID,
 		"by":          admin,
@@ -192,7 +192,7 @@ func (h *ProxyHandler) HandleAdminExecVerify(w http.ResponseWriter, r *http.Requ
 	})
 	slog.Info("admin set execution verification", "customer_id", customerID, "enabled", body.Enabled, "admin", admin)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"status":                         "ok",
 		"customer_id":                    customerID,
 		"execution_verification_enabled": body.Enabled,
@@ -237,7 +237,7 @@ func (h *ProxyHandler) HandleAdminBlock(w http.ResponseWriter, r *http.Request) 
 	})
 	slog.Warn("admin blocked customer", "customer_id", customerID, "admin", admin)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"status":      "blocked",
 		"customer_id": customerID,
 		"by":          admin,
@@ -290,7 +290,7 @@ func (h *ProxyHandler) HandleAdminCeilingOverride(w http.ResponseWriter, r *http
 	})
 	slog.Info("admin set ceiling override", "customer_id", customerID, "ceiling", req.Ceiling, "admin", admin)
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"status":      "ceiling_override_set",
 		"customer_id": customerID,
 		"ceiling":     req.Ceiling,
@@ -318,7 +318,7 @@ func (h *ProxyHandler) HandleAdminListCustomers(w http.ResponseWriter, r *http.R
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"customers": customers,
 	})
 }
@@ -373,9 +373,9 @@ func (h *ProxyHandler) HandleAdminListAudit(w http.ResponseWriter, r *http.Reque
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"entries": entries,
-		"filter": map[string]interface{}{
+		"filter": map[string]any{
 			"approver": approver,
 			"since":    since.Format(time.RFC3339),
 			"limit":    limit,

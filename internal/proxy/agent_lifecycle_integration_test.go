@@ -33,7 +33,7 @@ func TestAgentBlock_DeniedAtGate(t *testing.T) {
 	apiKey := e.seedCustomerWithAgent(t, "block-co", plan.TierEnterprise)
 
 	// Works before blocking.
-	if st, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "1"}); st >= 400 {
+	if st, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"q": "1"}); st >= 400 {
 		t.Fatalf("pre-block action status=%d, want <400", st)
 	}
 
@@ -41,7 +41,7 @@ func TestAgentBlock_DeniedAtGate(t *testing.T) {
 		t.Fatalf("SetBlocked: %v", err)
 	}
 
-	st, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "2"})
+	st, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"q": "2"})
 	if st != http.StatusForbidden {
 		t.Fatalf("blocked action status=%d, want 403", st)
 	}
@@ -111,14 +111,14 @@ func TestA2AScopeViolation_FlagsChild(t *testing.T) {
 	}
 
 	// Orchestrator root decision.
-	_, body := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "0"})
+	_, body := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]any{"q": "0"})
 	root, _ := body["decision_id"].(string)
 	if root == "" {
 		t.Fatalf("no root decision_id: %+v", body)
 	}
 
 	// Child delegates an action its policy forbids (delete_record → default-deny).
-	st, dbody := e.postDelegated(t, kycKey, root, "data_access", "delete_record", "postgres", map[string]interface{}{"id": "x"})
+	st, dbody := e.postDelegated(t, kycKey, root, "data_access", "delete_record", "postgres", map[string]any{"id": "x"})
 	if st < 400 {
 		t.Fatalf("forbidden delegated action status=%d, want >=400 (denied)", st)
 	}

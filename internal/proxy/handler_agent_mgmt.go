@@ -79,7 +79,7 @@ func (h *ProxyHandler) HandleSetAgentLifecycle(w http.ResponseWriter, r *http.Re
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{"id": agentID, "blocked": body.Blocked, "flagged": body.Flagged})
+	json.NewEncoder(w).Encode(map[string]any{"id": agentID, "blocked": body.Blocked, "flagged": body.Flagged})
 }
 
 func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Request) {
@@ -248,7 +248,7 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 	}
 
 	// Sprint 03 §4 — emit agent.registered.
-	h.emitWebhook(r.Context(), customerID, webhook.EventAgentRegistered, map[string]interface{}{
+	h.emitWebhook(r.Context(), customerID, webhook.EventAgentRegistered, map[string]any{
 		"customer_id":    customerID,
 		"agent_id":       req.ID,
 		"agent_name":     req.Name,
@@ -256,7 +256,7 @@ func (h *ProxyHandler) HandleRegisterAgent(w http.ResponseWriter, r *http.Reques
 	})
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"status":   "registered",
 		"api_key":  apiKey,
 		"agent_id": req.ID,
@@ -305,7 +305,7 @@ func (h *ProxyHandler) HandleAttachPolicy(w http.ResponseWriter, r *http.Request
 	})
 
 	// Sprint 03 §4 — emit policy.attached.
-	h.emitWebhook(r.Context(), claims.CustomerID, webhook.EventPolicyAttached, map[string]interface{}{
+	h.emitWebhook(r.Context(), claims.CustomerID, webhook.EventPolicyAttached, map[string]any{
 		"customer_id": claims.CustomerID,
 		"agent_id":    agentID,
 		"policy_ids":  input.PolicyIDs,
@@ -496,7 +496,7 @@ func (h *ProxyHandler) HandleListAgents(w http.ResponseWriter, r *http.Request) 
 
 		h.AgentStore.Register(agent, customerID)
 
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"agent":   agent,
 			"api_key": apiKey,
 			"notice":  "Agent registered. Attach a policy via POST /api/agents/" + input.ID + "/policies before executing actions.",
@@ -668,8 +668,8 @@ func (h *ProxyHandler) HandleSystemBlueprint(w http.ResponseWriter, r *http.Requ
 	guardrails, _ := h.PolicyStore.ListGuardrailsByCustomer(customerID)
 	controls, _ := h.PolicyStore.ListControlGroupsByCustomer(customerID)
 
-	var scannersSchema interface{}
-	var governorsSchema interface{}
+	var scannersSchema any
+	var governorsSchema any
 	if len(guardrails) > 0 {
 		scannersSchema = guardrails[0].Scanners
 	}
@@ -677,7 +677,7 @@ func (h *ProxyHandler) HandleSystemBlueprint(w http.ResponseWriter, r *http.Requ
 		governorsSchema = controls[0]
 	}
 
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"scanners_schema":  scannersSchema,
 		"governors_schema": governorsSchema,
 	})

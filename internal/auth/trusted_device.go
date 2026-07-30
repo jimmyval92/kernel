@@ -229,4 +229,3 @@ func (p *PgTrustedDevices) RecordSeen(ctx context.Context, userID, fingerprint s
 	)
 	return err
 }
-

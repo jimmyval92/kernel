@@ -78,9 +78,9 @@ func (h *ProxyHandler) HandleListNotificationPreferences(w http.ResponseWriter, 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to list preferences"})
 		return
 	}
-	out := make([]map[string]interface{}, 0, len(prefs))
+	out := make([]map[string]any, 0, len(prefs))
 	for _, p := range prefs {
-		out = append(out, map[string]interface{}{
+		out = append(out, map[string]any{
 			"event_type": p.EventType,
 			"channel":    p.Channel,
 			"enabled":    p.Enabled,
@@ -124,15 +124,15 @@ func (h *ProxyHandler) HandleBulkUpdateNotificationPreferences(w http.ResponseWr
 	// Distinct errors so the customer's UI can surface which row failed.
 	for i, pref := range input {
 		if !notification.IsValidChannel(string(pref.Channel)) {
-			writeJSON(w, http.StatusBadRequest, map[string]interface{}{
-				"error":         "invalid channel",
-				"index":         i,
+			writeJSON(w, http.StatusBadRequest, map[string]any{
+				"error":          "invalid channel",
+				"index":          i,
 				"valid_channels": notification.AllChannels,
 			})
 			return
 		}
 		if pref.EventType == "" {
-			writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+			writeJSON(w, http.StatusBadRequest, map[string]any{
 				"error": "event_type required",
 				"index": i,
 			})
@@ -173,7 +173,7 @@ func (h *ProxyHandler) HandlePatchNotificationPreference(w http.ResponseWriter, 
 		return
 	}
 	if !notification.IsValidChannel(string(input.Channel)) {
-		writeJSON(w, http.StatusBadRequest, map[string]interface{}{
+		writeJSON(w, http.StatusBadRequest, map[string]any{
 			"error":          "invalid channel",
 			"valid_channels": notification.AllChannels,
 		})
@@ -189,7 +189,7 @@ func (h *ProxyHandler) HandlePatchNotificationPreference(w http.ResponseWriter, 
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save preference"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"event_type": pref.EventType,
 		"channel":    pref.Channel,
 		"enabled":    pref.Enabled,

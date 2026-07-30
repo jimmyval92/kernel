@@ -147,7 +147,7 @@ func (h *ProxyHandler) HandleCreateUser(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 
-	response := map[string]interface{}{
+	response := map[string]any{
 		"user": newUser,
 	}
 	if generatedPassword {
@@ -261,7 +261,7 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 	// Sprint 03 §4 — emit customer.registered to any configured webhook
 	// endpoints. Fire-and-forget; failure to enqueue is logged in the
 	// dispatcher, never blocks the 201.
-	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerRegistered, map[string]interface{}{
+	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerRegistered, map[string]any{
 		"customer_id":   customerID,
 		"email":         req.AdminEmail,
 		"registered_at": time.Now().UTC().Format(time.RFC3339),
@@ -470,7 +470,7 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"token":       token,
 		"customer_id": user.CustomerID,
 		"email":       user.Email,
@@ -509,7 +509,7 @@ func (h *ProxyHandler) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 		blocked = cust.Blocked
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"customer_id": claims.CustomerID,
 		"email":       claims.Email,
 		"role":        claims.Role,
@@ -656,7 +656,7 @@ func (h *ProxyHandler) HandleGetCustomer(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"id":              cust.ID,
 		"name":            cust.Name,
 		"phone":           cust.Phone,

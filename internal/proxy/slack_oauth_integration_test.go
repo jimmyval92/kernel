@@ -5,16 +5,16 @@
 // agreement assigns to SSE-backend; the other 23 cases stay with QA).
 //
 // What this proves end-to-end:
-//   1. OAuth /start issues a state and 302s to the right slack.com URL
-//      with all required scopes in the query.
-//   2. OAuth /callback validates state, exchanges the code against (a mock)
-//      Slack, persists a `customer_integrations` row, and 302s to the
-//      dashboard success URL.
-//   3. The persisted `bot_token_ciphertext` decrypts back to the bot token
-//      the mock returned — at-rest encryption is not a no-op (OAuth-7).
+//  1. OAuth /start issues a state and 302s to the right slack.com URL
+//     with all required scopes in the query.
+//  2. OAuth /callback validates state, exchanges the code against (a mock)
+//     Slack, persists a `customer_integrations` row, and 302s to the
+//     dashboard success URL.
+//  3. The persisted `bot_token_ciphertext` decrypts back to the bot token
+//     the mock returned — at-rest encryption is not a no-op (OAuth-7).
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration -run TestSlackOAuthFlow ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration -run TestSlackOAuthFlow ./internal/proxy/...
 package proxy_test
 
 import (

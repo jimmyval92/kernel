@@ -5,8 +5,8 @@
 // last migration in isolation: full up → step down 1 → step up 1, asserting
 // the column appears, disappears, and reappears.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/database/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/database/...
 package database
 
 import (

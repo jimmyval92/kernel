@@ -30,11 +30,11 @@ import (
 // SandboxSeedResult reports what got created so the admin endpoint can echo
 // the API keys back to the caller (which they'll hand to the customer).
 type SandboxSeedResult struct {
-	WorkspaceID string            `json:"workspace_id"`
-	Agents      []SeededAgent     `json:"agents"`
-	Policies    []string          `json:"policies"`
-	AuditEvents int               `json:"audit_events"`
-	PendingID   string            `json:"pending_approval_id"`
+	WorkspaceID string        `json:"workspace_id"`
+	Agents      []SeededAgent `json:"agents"`
+	Policies    []string      `json:"policies"`
+	AuditEvents int           `json:"audit_events"`
+	PendingID   string        `json:"pending_approval_id"`
 }
 
 // SeededAgent carries the per-agent API key — returned ONCE at seed time;
@@ -151,7 +151,7 @@ func SeedSandbox(
 		ts := time.Now().Add(-offset)
 		event := pickDemoEvent(r)
 		audit.Log(audit.AuditEntry{
-			ID:          uuid.New().String(),
+			ID: uuid.New().String(),
 			// Task #16 — each synthetic event is its own atomic task, so it
 			// gets a real chain_id (a fresh UUID, as the atomic action path
 			// does). Previously ChainID was left empty, so every seeded row
@@ -173,12 +173,12 @@ func SeedSandbox(
 
 	// 5. One live pending approval so the customer sees the HITL UI populated.
 	scope := token.Scope{
-		ChainID: uuid.New().String(),
-		Action:  "wire_transfer",
-		Target:  "stripe",
-		Amount:  5_000,
+		ChainID:  uuid.New().String(),
+		Action:   "wire_transfer",
+		Target:   "stripe",
+		Amount:   5_000,
 		Currency: "USD",
-		Params:  map[string]interface{}{"amount": 5_000, "currency": "USD", "beneficiary_name": "Demo Vendor"},
+		Params:   map[string]any{"amount": 5_000, "currency": "USD", "beneficiary_name": "Demo Vendor"},
 	}
 	// nil regulatory anchors — sandbox seed uses a tiered-approval policy
 	// without explicit regulatory mapping; real customers attach refs via the
@@ -218,17 +218,17 @@ func pickDemoEvent(r *rand.Rand) demoEvent {
 	switch {
 	case roll < 60: // 60% — successful actions
 		return demoEvent{
-			event:    audit.EventActionExecuted,
-			action:   pickFrom(r, "process_document", "export_report", "execute_query", "send_email"),
-			result:   "executed",
-			tags:     []string{"demo"},
+			event:  audit.EventActionExecuted,
+			action: pickFrom(r, "process_document", "export_report", "execute_query", "send_email"),
+			result: "executed",
+			tags:   []string{"demo"},
 		}
 	case roll < 80: // 20% — scanner blocks
 		return demoEvent{
-			event:    audit.EventBlocked,
-			action:   "process_document",
-			result:   "layer: injection, violations: detected",
-			tags:     []string{"demo", "suspicious", "injection"},
+			event:  audit.EventBlocked,
+			action: "process_document",
+			result: "layer: injection, violations: detected",
+			tags:   []string{"demo", "suspicious", "injection"},
 		}
 	case roll < 95: // 15% — policy denials (e.g. amount over threshold)
 		return demoEvent{

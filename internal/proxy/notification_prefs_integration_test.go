@@ -4,25 +4,26 @@
 //
 // Three scenarios from PSE:
 //
-//   TestNotifPrefs_SecurityEventsDefaultOn
-//     tamper_detected is unmuteable. Even if the stored row says
-//     enabled=false, the resolver MUST return true for that event on
-//     every channel. PSE gate.
+//	TestNotifPrefs_SecurityEventsDefaultOn
+//	  tamper_detected is unmuteable. Even if the stored row says
+//	  enabled=false, the resolver MUST return true for that event on
+//	  every channel. PSE gate.
 //
-//   TestNotifPrefs_CrossTenant
-//     User A's prefs cannot be read or written by user B. The handlers
-//     derive user_id from the JWT email claim and ignore any user_id
-//     field on the wire.
+//	TestNotifPrefs_CrossTenant
+//	  User A's prefs cannot be read or written by user B. The handlers
+//	  derive user_id from the JWT email claim and ignore any user_id
+//	  field on the wire.
 //
-//   TestNotifPrefs_DispatchHonorsPrefs
-//     If a user has email=off for hitl_pending, the email dispatcher's
-//     SendHITLPending is NOT called for that user's address. The pref
-//     gate lives inside the trigger-site helper, so the test exercises
-//     the real handler path with a stub EmailDispatcher recording calls.
+//	TestNotifPrefs_DispatchHonorsPrefs
+//	  If a user has email=off for hitl_pending, the email dispatcher's
+//	  SendHITLPending is NOT called for that user's address. The pref
+//	  gate lives inside the trigger-site helper, so the test exercises
+//	  the real handler path with a stub EmailDispatcher recording calls.
 //
 // Run with:
-//   TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//     go test -tags=integration -run TestNotifPrefs ./internal/proxy/...
+//
+//	TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	  go test -tags=integration -run TestNotifPrefs ./internal/proxy/...
 package proxy_test
 
 import (
@@ -178,7 +179,7 @@ func seedNotifUser(t *testing.T, e *notifEnv, customerID, email string) (string,
 
 // req is a tiny HTTP helper. We can't use the package-default http.Post
 // because it doesn't set custom methods / Authorization headers cleanly.
-func req(t *testing.T, e *notifEnv, method, path, jwt string, body interface{}) (int, []byte) {
+func req(t *testing.T, e *notifEnv, method, path, jwt string, body any) (int, []byte) {
 	t.Helper()
 	var raw []byte
 	if body != nil {
@@ -287,7 +288,7 @@ func TestNotifPrefs_CrossTenant(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("B GET: want 200, got %d", status)
 	}
-	var bList []map[string]interface{}
+	var bList []map[string]any
 	_ = json.Unmarshal(body, &bList)
 	if len(bList) != 0 {
 		t.Errorf("B's prefs should be empty after A's write; got %v", bList)
@@ -298,7 +299,7 @@ func TestNotifPrefs_CrossTenant(t *testing.T) {
 	if status != http.StatusOK {
 		t.Fatalf("A GET: want 200, got %d", status)
 	}
-	var aList []map[string]interface{}
+	var aList []map[string]any
 	_ = json.Unmarshal(body, &aList)
 	if len(aList) != 1 || aList[0]["event_type"] != "hitl_pending" {
 		t.Errorf("A's prefs should contain its own write; got %v", aList)
@@ -310,7 +311,7 @@ func TestNotifPrefs_CrossTenant(t *testing.T) {
 	//   1. B's request returns 200 (we accept the write — into B's row).
 	//   2. A's stored row count is still 1 (unchanged).
 	//   3. B's stored row count is now 1.
-	smuggle := map[string]interface{}{
+	smuggle := map[string]any{
 		"user_id":    userA, // attempted override; handler must ignore
 		"event_type": "hitl_resolved",
 		"channel":    "email",

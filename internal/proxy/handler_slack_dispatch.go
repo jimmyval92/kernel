@@ -205,4 +205,3 @@ func (h *ProxyHandler) auditSlackFailure(cust *customer.Customer, pending *appro
 		RegulatoryAnchor: pending.RegulatoryAnchor,
 	})
 }
-

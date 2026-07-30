@@ -39,7 +39,7 @@ type GuardrailSet struct {
 	ID         string `yaml:"id" json:"id"`
 	Name       string `yaml:"name" json:"name"`
 	CustomerID string `yaml:"customer_id,omitempty" json:"customer_id,omitempty"`
-	Scanners struct {
+	Scanners   struct {
 		PII          PIIConfig          `yaml:"pii" json:"pii"`
 		Secrets      SecretsConfig      `yaml:"secrets" json:"secrets"`
 		Injection    InjectionConfig    `yaml:"injection" json:"injection"`
@@ -53,11 +53,11 @@ type ControlGroup struct {
 	ID         string `yaml:"id" json:"id"`
 	Name       string `yaml:"name" json:"name"`
 	CustomerID string `yaml:"customer_id,omitempty" json:"customer_id,omitempty"`
-	Quota     struct {
+	Quota      struct {
 		MaxRequests   int `yaml:"max_requests" json:"max_requests"`
 		WindowSeconds int `yaml:"window_seconds" json:"window_seconds"`
 	} `yaml:"quota" json:"quota"`
-	Budget    struct {
+	Budget struct {
 		MaxAmount float64 `yaml:"max_amount" json:"max_amount"`
 		Currency  string  `yaml:"currency" json:"currency"`
 		Period    string  `yaml:"period" json:"period"`
@@ -71,9 +71,9 @@ type ControlGroup struct {
 
 // Layer 3: Business Policy (Intent)
 type AgentPolicy struct {
-	ID                string     `yaml:"id" json:"id"`
-	Name              string     `yaml:"name" json:"name"`
-	CustomerID        string     `yaml:"customer_id,omitempty" json:"customer_id,omitempty"`
+	ID         string `yaml:"id" json:"id"`
+	Name       string `yaml:"name" json:"name"`
+	CustomerID string `yaml:"customer_id,omitempty" json:"customer_id,omitempty"`
 	// WorkspaceID scopes the policy to a sandbox or prod workspace. Nullable in
 	// the DB until PR3; the seeder + admin endpoints set it explicitly, the
 	// dashboard policy editor inherits it from the active workspace.
@@ -99,7 +99,7 @@ type AgentPolicy struct {
 type ABACRule struct {
 	Action    string `yaml:"action" json:"action"`
 	Condition string `yaml:"condition" json:"condition"`
-	Verdict   string `yaml:"verdict" json:"verdict"` 
+	Verdict   string `yaml:"verdict" json:"verdict"`
 }
 
 // --- INFRASTRUCTURE CONFIG ---
@@ -134,7 +134,7 @@ func LoadVaultConfig(path string) (*VaultConfig, error) {
 	}
 	// Expand environment variables in the config file
 	expandedData := os.ExpandEnv(string(data))
-	
+
 	var cfg VaultConfig
 	err = yaml.Unmarshal([]byte(expandedData), &cfg)
 	return &cfg, err

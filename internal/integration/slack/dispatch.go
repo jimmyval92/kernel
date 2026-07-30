@@ -44,22 +44,22 @@ func NewDispatcher() *Dispatcher {
 // from approval.Request so we don't drag that package's import into the
 // Slack sub-package.
 type ApprovalDispatch struct {
-	ApprovalID       string                 // approval_id, embedded in button values
-	CustomerID       string                 // for context line
-	AgentName        string                 // displayed in headline
-	AgentID          string                 // displayed in context line
-	Action           string                 // displayed in headline + buttons
-	Params           map[string]interface{} // params shown to reviewer (will be redacted)
-	MatchedRule      string                 // policy rule text that produced REQUIRE_HUMAN
-	ExpiresAt        time.Time              // shown so reviewer knows the SLA
+	ApprovalID  string         // approval_id, embedded in button values
+	CustomerID  string         // for context line
+	AgentName   string         // displayed in headline
+	AgentID     string         // displayed in context line
+	Action      string         // displayed in headline + buttons
+	Params      map[string]any // params shown to reviewer (will be redacted)
+	MatchedRule string         // policy rule text that produced REQUIRE_HUMAN
+	ExpiresAt   time.Time      // shown so reviewer knows the SLA
 }
 
 // chatPostMessageRequest is the payload to chat.postMessage. Block Kit is a
 // JSON dialect — each block is a map with a `type` discriminator.
 type chatPostMessageRequest struct {
-	Channel string                   `json:"channel"`
-	Text    string                   `json:"text"` // fallback for notifications + accessibility
-	Blocks  []map[string]interface{} `json:"blocks"`
+	Channel string           `json:"channel"`
+	Text    string           `json:"text"` // fallback for notifications + accessibility
+	Blocks  []map[string]any `json:"blocks"`
 }
 
 // chatPostMessageResponse is the slim subset of Slack's response we care
@@ -85,7 +85,7 @@ type DispatchResult struct {
 // Block Kit reference: a section block with `mrkdwn` text + a fields list,
 // plus an actions block with two button elements. Slack's Block Kit Builder
 // validates this exact shape.
-func BuildApprovalMessage(d ApprovalDispatch) []map[string]interface{} {
+func BuildApprovalMessage(d ApprovalDispatch) []map[string]any {
 	redactedParams := RedactParams(d.Params)
 	paramsText := FormatParamsForBlockKit(redactedParams)
 	rule := d.MatchedRule
@@ -93,17 +93,17 @@ func BuildApprovalMessage(d ApprovalDispatch) []map[string]interface{} {
 		rule = "_(no rule text recorded)_"
 	}
 
-	return []map[string]interface{}{
+	return []map[string]any{
 		{
 			"type": "header",
-			"text": map[string]interface{}{
+			"text": map[string]any{
 				"type": "plain_text",
 				"text": fmt.Sprintf("Approval needed — %s", d.Action),
 			},
 		},
 		{
 			"type": "section",
-			"fields": []map[string]interface{}{
+			"fields": []map[string]any{
 				{"type": "mrkdwn", "text": fmt.Sprintf("*Agent*\n%s", d.AgentName)},
 				{"type": "mrkdwn", "text": fmt.Sprintf("*Customer*\n`%s`", d.CustomerID)},
 				{"type": "mrkdwn", "text": fmt.Sprintf("*Matched rule*\n%s", rule)},
@@ -112,7 +112,7 @@ func BuildApprovalMessage(d ApprovalDispatch) []map[string]interface{} {
 		},
 		{
 			"type": "section",
-			"text": map[string]interface{}{
+			"text": map[string]any{
 				"type": "mrkdwn",
 				"text": fmt.Sprintf("*Parameters*\n%s", paramsText),
 			},
@@ -120,12 +120,12 @@ func BuildApprovalMessage(d ApprovalDispatch) []map[string]interface{} {
 		{
 			"type":     "actions",
 			"block_id": "kernel_approval",
-			"elements": []map[string]interface{}{
+			"elements": []map[string]any{
 				{
 					"type":      "button",
 					"action_id": "approve",
 					"style":     "primary",
-					"text":      map[string]interface{}{"type": "plain_text", "text": "Approve"},
+					"text":      map[string]any{"type": "plain_text", "text": "Approve"},
 					// value carries the approval_id back to the callback so we
 					// can correlate without parsing the message body. Slack
 					// caps button values at 2000 chars; UUIDs are 36, safe.
@@ -135,7 +135,7 @@ func BuildApprovalMessage(d ApprovalDispatch) []map[string]interface{} {
 					"type":      "button",
 					"action_id": "reject",
 					"style":     "danger",
-					"text":      map[string]interface{}{"type": "plain_text", "text": "Reject"},
+					"text":      map[string]any{"type": "plain_text", "text": "Reject"},
 					"value":     d.ApprovalID,
 				},
 			},
@@ -209,7 +209,7 @@ func (d *Dispatcher) PostApproval(ctx context.Context, botToken, channelID strin
 // earlier message. Used by the callback handler to echo "Approved by …"
 // after a Slack reviewer clicks the button. Same 5s timeout discipline.
 func (d *Dispatcher) PostThreadReply(ctx context.Context, botToken, channelID, threadTS, text string) error {
-	body := map[string]interface{}{
+	body := map[string]any{
 		"channel":   channelID,
 		"text":      text,
 		"thread_ts": threadTS,

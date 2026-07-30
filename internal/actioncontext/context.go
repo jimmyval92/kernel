@@ -27,8 +27,8 @@ import (
 // DERIVED field — deliberately excluded from the audit hash chain (see
 // chain.go's canonical allowlist), exactly like rationale.
 type Context struct {
-	Action string                 `json:"action"`
-	Fields map[string]interface{} `json:"fields"`
+	Action string         `json:"action"`
+	Fields map[string]any `json:"fields"`
 }
 
 // Field describes one capturable parameter for an action.
@@ -79,13 +79,13 @@ var Registry = map[string][]Field{
 // redacting sensitive values and truncating long ones. Returns nil when the
 // action is unregistered or none of its fields are present — so callers can
 // attach the result directly and a nil simply means "no context to store".
-func BuildContext(action string, params map[string]interface{}) *Context {
+func BuildContext(action string, params map[string]any) *Context {
 	fields, ok := Registry[action]
 	if !ok || params == nil {
 		return nil
 	}
 
-	out := make(map[string]interface{})
+	out := make(map[string]any)
 	for _, f := range fields {
 		raw, present := params[f.Param]
 		if !present || raw == nil {
@@ -115,7 +115,7 @@ func BuildContext(action string, params map[string]interface{}) *Context {
 // toString renders a param value as a string for redaction. Strings pass
 // through; everything else uses %v (amounts, ids, etc. rarely reach here since
 // sensitive fields are string-typed, but be defensive).
-func toString(v interface{}) string {
+func toString(v any) string {
 	if s, ok := v.(string); ok {
 		return s
 	}

@@ -48,7 +48,7 @@ func (d *PostmarkDispatcher) SendVerification(ctx context.Context, userEmail, ve
 		From:      fromNoReply,
 		Subject:   "Verify your Kernel account",
 		Tmpl:      "verification",
-		Data: map[string]interface{}{
+		Data: map[string]any{
 			"VerifyURL": d.dashboardURL + "/verify?token=" + verifyToken,
 		},
 	})
@@ -63,7 +63,7 @@ func (d *PostmarkDispatcher) SendPasswordReset(ctx context.Context, userEmail, r
 		From:      fromNoReply,
 		Subject:   "Reset your Kernel password",
 		Tmpl:      "password_reset",
-		Data: map[string]interface{}{
+		Data: map[string]any{
 			"ResetURL": d.dashboardURL + "/reset-password?token=" + resetToken,
 		},
 	})
@@ -87,7 +87,7 @@ func (d *PostmarkDispatcher) SendHITLPending(ctx context.Context, customerID, ap
 			From:       fromNoReply,
 			Subject:    "Kernel — human approval needed",
 			Tmpl:       "hitl_pending",
-			Data: map[string]interface{}{
+			Data: map[string]any{
 				"ApprovalID":   approvalID,
 				"CustomerID":   customerID,
 				"ControlID":    rationale.ControlID,
@@ -111,7 +111,7 @@ func (d *PostmarkDispatcher) SendHITLResolved(ctx context.Context, customerID, a
 			From:       fromNoReply,
 			Subject:    "Kernel — approval " + decision,
 			Tmpl:       "hitl_resolved",
-			Data: map[string]interface{}{
+			Data: map[string]any{
 				"ApprovalID": approvalID,
 				"CustomerID": customerID,
 				"Decision":   decision,
@@ -142,7 +142,7 @@ func (d *PostmarkDispatcher) SendNewDeviceLogin(ctx context.Context, userEmail, 
 		From:      fromSecurity,
 		Subject:   "Kernel — login from a new device",
 		Tmpl:      "new_device_login",
-		Data: map[string]interface{}{
+		Data: map[string]any{
 			"IPHint":       ipHint,
 			"When":         when.UTC().Format(time.RFC1123),
 			"DashboardURL": d.dashboardURL,
@@ -162,7 +162,7 @@ func (d *PostmarkDispatcher) SendTamperDetected(ctx context.Context, customerID 
 			From:       fromSecurity,
 			Subject:    "[URGENT] Kernel audit chain TAMPER DETECTED — " + customerID,
 			Tmpl:       "tamper_detected",
-			Data: map[string]interface{}{
+			Data: map[string]any{
 				"CustomerID":   customerID,
 				"BadChainSeq":  badChainSeq,
 				"ExpectedHash": expectedHashHex,
@@ -182,7 +182,7 @@ type fireArgs struct {
 	From       string
 	Subject    string
 	Tmpl       string
-	Data       interface{}
+	Data       any
 }
 
 // fire renders the template, calls Postmark, and writes the email_log row.

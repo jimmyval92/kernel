@@ -23,13 +23,13 @@ func NewService() *Service {
 }
 
 type HITLPayload struct {
-	Type      string            `json:"type"`
-	ID        string            `json:"id"`
-	AgentID   string            `json:"agent_id"`
-	Action    string            `json:"action"`
-	Scope     interface{}       `json:"scope"`
-	Timestamp time.Time         `json:"timestamp"`
-	MagicLink string            `json:"magic_link"`
+	Type      string    `json:"type"`
+	ID        string    `json:"id"`
+	AgentID   string    `json:"agent_id"`
+	Action    string    `json:"action"`
+	Scope     any       `json:"scope"`
+	Timestamp time.Time `json:"timestamp"`
+	MagicLink string    `json:"magic_link"`
 }
 
 func (s *Service) NotifyHITL(webhookURL, authToken string, req *approval.Request) error {
@@ -84,39 +84,39 @@ func (s *Service) NotifySlack(webhookURL string, req *approval.Request) error {
 		paramsJSON = []byte(string(paramsJSON)[:997] + "...")
 	}
 
-	payload := map[string]interface{}{
-		"blocks": []interface{}{
-			map[string]interface{}{
+	payload := map[string]any{
+		"blocks": []any{
+			map[string]any{
 				"type": "header",
-				"text": map[string]interface{}{
-					"type": "plain_text",
-					"text": "🚨 Agent Action Paused (REQUIRE_HUMAN)",
+				"text": map[string]any{
+					"type":  "plain_text",
+					"text":  "🚨 Agent Action Paused (REQUIRE_HUMAN)",
 					"emoji": true,
 				},
 			},
-			map[string]interface{}{
+			map[string]any{
 				"type": "section",
-				"text": map[string]interface{}{
+				"text": map[string]any{
 					"type": "mrkdwn",
 					"text": fmt.Sprintf("*Agent ID:* `%s`\n*Action:* `%s`\n*Status:* Awaiting human approval.", req.AgentID, req.Action),
 				},
 			},
-			map[string]interface{}{
+			map[string]any{
 				"type": "section",
-				"text": map[string]interface{}{
+				"text": map[string]any{
 					"type": "mrkdwn",
 					"text": fmt.Sprintf("*Action Parameters:*\n```%s```", string(paramsJSON)),
 				},
 			},
-			map[string]interface{}{
+			map[string]any{
 				"type": "divider",
 			},
-			map[string]interface{}{
+			map[string]any{
 				"type": "actions",
-				"elements": []interface{}{
-					map[string]interface{}{
+				"elements": []any{
+					map[string]any{
 						"type": "button",
-						"text": map[string]interface{}{
+						"text": map[string]any{
 							"type": "plain_text",
 							"text": "View in Dashboard",
 						},

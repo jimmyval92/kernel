@@ -34,7 +34,7 @@ func (e *Engine) RegisterPolicy(p *AgentPolicy) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.policies[p.ID] = p
-	
+
 	// Persist to DB if store is available
 	if e.store != nil {
 		return e.store.SavePolicy(p)
@@ -45,7 +45,7 @@ func (e *Engine) RegisterPolicy(p *AgentPolicy) error {
 func (e *Engine) AttachPolicy(agentID, policyID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	
+
 	links := e.agentLinks[agentID]
 	found := false
 	for _, id := range links {
@@ -57,13 +57,13 @@ func (e *Engine) AttachPolicy(agentID, policyID string) error {
 	if !found {
 		e.agentLinks[agentID] = append(links, policyID)
 	}
-	
+
 	if e.store != nil {
 		if err := e.store.AttachPolicy(agentID, policyID); err != nil {
 			return err
 		}
 	}
-	
+
 	// Recompile for this agent
 	e.recompileAgent(agentID)
 	return nil
@@ -169,7 +169,7 @@ func (e *Engine) GetControlGroup(id string) *ControlGroup {
 func compileMultipleToRego(policies []*AgentPolicy) string {
 	var sb strings.Builder
 	sb.WriteString("package kernel.policy\n\n")
-	
+
 	if len(policies) == 0 {
 		return sb.String()
 	}
@@ -186,7 +186,7 @@ func compileMultipleToRego(policies []*AgentPolicy) string {
 			sb.WriteString("}\n\n")
 		}
 	}
-	
+
 	return sb.String()
 }
 
@@ -196,7 +196,7 @@ type EvaluationResult struct {
 	DenialReason string
 }
 
-func (e *Engine) Evaluate(ctx context.Context, agentID string, action string, params map[string]interface{}) (*EvaluationResult, error) {
+func (e *Engine) Evaluate(ctx context.Context, agentID string, action string, params map[string]any) (*EvaluationResult, error) {
 	// Ensure policies are loaded
 	policies := e.GetPoliciesForAgent(agentID)
 	if len(policies) == 0 {
@@ -207,8 +207,8 @@ func (e *Engine) Evaluate(ctx context.Context, agentID string, action string, pa
 	regoCode := e.regoMods[agentID]
 	e.mu.RUnlock()
 
-	input := map[string]interface{}{
-		"match":  map[string]interface{}{"action": action},
+	input := map[string]any{
+		"match":  map[string]any{"action": action},
 		"params": params,
 	}
 
@@ -231,7 +231,7 @@ func (e *Engine) Evaluate(ctx context.Context, agentID string, action string, pa
 	}
 
 	// The result is a set of keys in the 'effects' map/set
-	effects, ok := rs[0].Expressions[0].Value.([]interface{})
+	effects, ok := rs[0].Expressions[0].Value.([]any)
 	if !ok {
 		return &EvaluationResult{Approved: false, DenialReason: "default_deny"}, nil
 	}
@@ -254,6 +254,6 @@ func (e *Engine) Evaluate(ctx context.Context, agentID string, action string, pa
 	if hasEffect("ALLOW") {
 		return &EvaluationResult{Approved: true, Verdict: "ALLOW"}, nil
 	}
-	
+
 	return &EvaluationResult{Approved: false, DenialReason: "default_deny"}, nil
 }

@@ -8,10 +8,11 @@
 // and customers lose their typed catch.
 //
 // Status codes per spec §2.3:
-//   402 Payment Required — quota exhaustion (actions, ai_drafts), ceiling hit
-//   403 Forbidden        — count limits (agents, policies, targets, seats)
-//   503 Service Unavail. — pending-approvals saturation (retry-able)
-//   400 Bad Request      — feature gated to a higher tier
+//
+//	402 Payment Required — quota exhaustion (actions, ai_drafts), ceiling hit
+//	403 Forbidden        — count limits (agents, policies, targets, seats)
+//	503 Service Unavail. — pending-approvals saturation (retry-able)
+//	400 Bad Request      — feature gated to a higher tier
 //
 // Helpers return ErrorBody so the caller can either compose with extra fields
 // or hand straight to Write. New endpoints should prefer the high-level
@@ -44,17 +45,18 @@ const (
 // Limit dimension strings — used in both ErrorBody.Limit and WarningBody.Limit.
 // Same vocabulary as plan.Manager.IncrementUsage so callers can pass through.
 const (
-	LimitActions     = "actions"
-	LimitAgents      = "agents"
-	LimitPolicies    = "policies"
-	LimitApprovals   = "approvals"
-	LimitTargets     = "targets"
-	LimitSeats       = "seats"
-	LimitAIDrafts    = "ai_drafts"
+	LimitActions   = "actions"
+	LimitAgents    = "agents"
+	LimitPolicies  = "policies"
+	LimitApprovals = "approvals"
+	LimitTargets   = "targets"
+	LimitSeats     = "seats"
+	LimitAIDrafts  = "ai_drafts"
 )
 
 // ErrorEnvelope is the top-level JSON for every plan / feature denial.
-//   {"error": {...}}
+//
+//	{"error": {...}}
 type ErrorEnvelope struct {
 	Error *ErrorBody `json:"error,omitempty"`
 }
@@ -81,7 +83,8 @@ type ErrorBody struct {
 // WarningEnvelope is the response body partner of the RFC 7234 Warning
 // header. Spec §2.4 says the warning rides alongside the normal `result`
 // payload so the SDK can surface it without breaking the integration:
-//   {"warning": {...}, "result": {...}}
+//
+//	{"warning": {...}, "result": {...}}
 type WarningEnvelope struct {
 	Warning *WarningBody `json:"warning,omitempty"`
 }

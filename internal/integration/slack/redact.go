@@ -110,25 +110,25 @@ func RedactString(s string) string {
 // Returns a fresh map; the input is never mutated. Dispatch-2: the
 // unredacted params remain in `audit_events.result_json` for compliance,
 // so we MUST NOT touch the caller's map.
-func RedactParams(in map[string]interface{}) map[string]interface{} {
+func RedactParams(in map[string]any) map[string]any {
 	if in == nil {
 		return nil
 	}
-	out := make(map[string]interface{}, len(in))
+	out := make(map[string]any, len(in))
 	for k, v := range in {
 		out[k] = redactAny(v)
 	}
 	return out
 }
 
-func redactAny(v interface{}) interface{} {
+func redactAny(v any) any {
 	switch t := v.(type) {
 	case string:
 		return RedactString(t)
-	case map[string]interface{}:
+	case map[string]any:
 		return RedactParams(t)
-	case []interface{}:
-		out := make([]interface{}, len(t))
+	case []any:
+		out := make([]any, len(t))
 		for i, item := range t {
 			out[i] = redactAny(item)
 		}
@@ -143,7 +143,7 @@ func redactAny(v interface{}) interface{} {
 // multi-line string. Used by dispatch.go to fill the "Parameters" section
 // of the approval message. Keep concise — Block Kit text fields cap at 3000
 // chars and we want the message readable, not exhaustive.
-func FormatParamsForBlockKit(redacted map[string]interface{}) string {
+func FormatParamsForBlockKit(redacted map[string]any) string {
 	if len(redacted) == 0 {
 		return "_(none)_"
 	}

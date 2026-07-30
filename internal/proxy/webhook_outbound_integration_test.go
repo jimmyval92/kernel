@@ -18,8 +18,8 @@
 // Reuses setupEnv / seedCustomerWithAgent / mintJWT from the sibling
 // integration test files in this package.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration -run TestWebhook ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration -run TestWebhook ./internal/proxy/...
 package proxy_test
 
 import (
@@ -197,7 +197,7 @@ func (r *receiver) Last() (receivedRequest, bool) {
 // returns (endpointID, plaintextSecret). Fails the test on a non-201.
 func createWebhookEndpointAPI(t *testing.T, env *envTest, customerID, url string, events []string) (string, string) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]interface{}{
+	body, _ := json.Marshal(map[string]any{
 		"url":                 url,
 		"enabled_event_types": events,
 	})
@@ -261,7 +261,7 @@ func TestWebhookDelivery_HappyPath_HMACValidates(t *testing.T) {
 	// Emit synchronously via Dispatcher (the goroutine is fine for tests —
 	// we wait on the receiver below). Payload is the same shape the trigger
 	// site at HandleAdminActivate would emit.
-	payload := map[string]interface{}{
+	payload := map[string]any{
 		"customer_id":  customerID,
 		"activated_by": "ops@kernel",
 	}
@@ -488,7 +488,7 @@ func TestWebhookEndpoint_RequiresCustomerOwnership(t *testing.T) {
 		[]string{string(webhook.EventCustomerRegistered)})
 
 	// PATCH as B — must 404.
-	patchBody, _ := json.Marshal(map[string]interface{}{"enabled": false})
+	patchBody, _ := json.Marshal(map[string]any{"enabled": false})
 	patchReq := httptest.NewRequest(http.MethodPatch, "/api/webhooks/"+endpointID,
 		bytes.NewReader(patchBody))
 	patchReq.Header.Set("Authorization", "Bearer "+mintJWT(t, custB))
@@ -601,7 +601,7 @@ func TestWebhookSecret_NeverInPlaintextInResponse(t *testing.T) {
 	}
 
 	// PATCH response also must not carry the secret.
-	patchBody, _ := json.Marshal(map[string]interface{}{"enabled": false})
+	patchBody, _ := json.Marshal(map[string]any{"enabled": false})
 	patchReq := httptest.NewRequest(http.MethodPatch, "/api/webhooks/"+endpointID, bytes.NewReader(patchBody))
 	patchReq.Header.Set("Authorization", "Bearer "+mintJWT(t, customerID))
 	patchRec := httptest.NewRecorder()
@@ -676,7 +676,7 @@ func TestWebhookURL_RejectsAWSMetadataAndPrivateRanges(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			body, _ := json.Marshal(map[string]interface{}{
+			body, _ := json.Marshal(map[string]any{
 				"url":                 tc.url,
 				"enabled_event_types": []string{string(webhook.EventCustomerRegistered)},
 			})
@@ -713,7 +713,7 @@ func TestWebhookURL_PatchAlsoRejectsPrivateRanges(t *testing.T) {
 		[]string{string(webhook.EventCustomerRegistered)})
 
 	// PATCH attempt to point the URL at AWS metadata must 400.
-	patchBody, _ := json.Marshal(map[string]interface{}{
+	patchBody, _ := json.Marshal(map[string]any{
 		"url": "http://169.254.169.254/latest/meta-data/iam/security-credentials/",
 	})
 	req := httptest.NewRequest(http.MethodPatch, "/api/webhooks/"+endpointID, bytes.NewReader(patchBody))

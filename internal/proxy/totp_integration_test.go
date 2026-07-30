@@ -4,21 +4,21 @@
 // admin + operator roles.
 //
 // Six required scenarios from the task brief:
-//   1. EnrollFlow_HappyPath        — /enroll → /verify → totp_enabled=true.
-//   2. LoginRequiredAfterGracePeriod — past the 7-day deadline, an admin
-//                                     who never enrolled is locked out.
-//   3. BackupCode_SingleUseEnforcement — same code rejected on 2nd attempt.
-//   4. BackupCode_LostPhoneRecovery_TriggersReenroll — login via backup code
-//                                     returns require_reenroll: true.
-//   5. TOTPSecret_NeverInPlaintextInDB — ADR-0008 acceptance: BYTEA column
-//                                     contains AES-GCM bytes, NOT the
-//                                     Base32 plaintext.
-//   6. CrossTenant_CannotEnrollOtherUsersTOTP — Customer A's JWT cannot
-//                                     enroll Customer B's user's TOTP
-//                                     (since /enroll derives the user from
-//                                     the JWT's email claim, there is no way
-//                                     to spoof it; the test pins this
-//                                     behaviour).
+//  1. EnrollFlow_HappyPath        — /enroll → /verify → totp_enabled=true.
+//  2. LoginRequiredAfterGracePeriod — past the 7-day deadline, an admin
+//     who never enrolled is locked out.
+//  3. BackupCode_SingleUseEnforcement — same code rejected on 2nd attempt.
+//  4. BackupCode_LostPhoneRecovery_TriggersReenroll — login via backup code
+//     returns require_reenroll: true.
+//  5. TOTPSecret_NeverInPlaintextInDB — ADR-0008 acceptance: BYTEA column
+//     contains AES-GCM bytes, NOT the
+//     Base32 plaintext.
+//  6. CrossTenant_CannotEnrollOtherUsersTOTP — Customer A's JWT cannot
+//     enroll Customer B's user's TOTP
+//     (since /enroll derives the user from
+//     the JWT's email claim, there is no way
+//     to spoof it; the test pins this
+//     behaviour).
 package proxy_test
 
 import (
@@ -113,7 +113,7 @@ func registerAdmin(t *testing.T, env *totpEnv, business string) {
 	}
 }
 
-func loginExpectingToken(t *testing.T, env *totpEnv, email, password, totpCode, backupCode string) (status int, body map[string]interface{}, hdrs http.Header) {
+func loginExpectingToken(t *testing.T, env *totpEnv, email, password, totpCode, backupCode string) (status int, body map[string]any, hdrs http.Header) {
 	t.Helper()
 	req := map[string]string{"email": email, "password": password}
 	if totpCode != "" {
@@ -128,12 +128,12 @@ func loginExpectingToken(t *testing.T, env *totpEnv, email, password, totpCode, 
 		t.Fatalf("login: %v", err)
 	}
 	defer resp.Body.Close()
-	var out map[string]interface{}
+	var out map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out, resp.Header
 }
 
-func postJSON(t *testing.T, env *totpEnv, path, jwt string, body interface{}) (int, map[string]interface{}) {
+func postJSON(t *testing.T, env *totpEnv, path, jwt string, body any) (int, map[string]any) {
 	t.Helper()
 	raw, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, env.srv.URL+path, bytes.NewReader(raw))
@@ -144,7 +144,7 @@ func postJSON(t *testing.T, env *totpEnv, path, jwt string, body interface{}) (i
 		t.Fatalf("%s: %v", path, err)
 	}
 	defer resp.Body.Close()
-	var out map[string]interface{}
+	var out map[string]any
 	_ = json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
 }
@@ -179,7 +179,7 @@ func TestTOTPEnrollFlow_HappyPath(t *testing.T) {
 	if secret == "" {
 		t.Fatal("enroll returned no secret")
 	}
-	codes, _ := enroll["backup_codes"].([]interface{})
+	codes, _ := enroll["backup_codes"].([]any)
 	if len(codes) != 10 {
 		t.Errorf("backup_codes count=%d, want 10", len(codes))
 	}
@@ -242,7 +242,7 @@ func TestBackupCode_SingleUseEnforcement(t *testing.T) {
 	jwt := body["token"].(string)
 	_, enroll := postJSON(t, env, "/api/auth/2fa/enroll", jwt, map[string]string{})
 	secret := enroll["secret"].(string)
-	codesRaw, _ := enroll["backup_codes"].([]interface{})
+	codesRaw, _ := enroll["backup_codes"].([]any)
 	if len(codesRaw) < 1 {
 		t.Fatal("no backup codes")
 	}
@@ -275,7 +275,7 @@ func TestBackupCode_LostPhoneRecovery_TriggersReenroll(t *testing.T) {
 	jwt := body["token"].(string)
 	_, enroll := postJSON(t, env, "/api/auth/2fa/enroll", jwt, map[string]string{})
 	secret := enroll["secret"].(string)
-	codesRaw, _ := enroll["backup_codes"].([]interface{})
+	codesRaw, _ := enroll["backup_codes"].([]any)
 	postJSON(t, env, "/api/auth/2fa/verify", jwt, map[string]string{"code": totpCodeNow(t, secret)})
 
 	status, body, _ := loginExpectingToken(t, env, "alice@recovco.example", "demopass1234", "", codesRaw[1].(string))

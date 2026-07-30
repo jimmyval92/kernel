@@ -263,7 +263,7 @@ func CanonicalEntryJSON(e AuditEntry) ([]byte, error) {
 	// Use a map with deterministic key order via map[string]interface{}.
 	// Go's json package sorts map keys alphabetically when marshaling
 	// map[string]interface{}, which gives us the canonical form for free.
-	m := map[string]interface{}{
+	m := map[string]any{
 		"id":              e.ID,
 		"customer_id":     e.CustomerID,
 		"workspace_id":    e.WorkspaceID,

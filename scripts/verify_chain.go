@@ -102,16 +102,16 @@ func main() {
 
 	for rows.Next() {
 		var (
-			e                            audit.AuditEntry
-			resultJSON, tagsJSON         []byte
-			amount                       sql.NullFloat64
-			currency, reasoningTrace     sql.NullString
-			chainID, workspaceID         sql.NullString
-			decisionSource, approver     sql.NullString
-			regAnchor                    pq.StringArray
-			storedHash, storedSig        []byte
-			storedSeq                    int64
-			createdAt                    time.Time
+			e                        audit.AuditEntry
+			resultJSON, tagsJSON     []byte
+			amount                   sql.NullFloat64
+			currency, reasoningTrace sql.NullString
+			chainID, workspaceID     sql.NullString
+			decisionSource, approver sql.NullString
+			regAnchor                pq.StringArray
+			storedHash, storedSig    []byte
+			storedSeq                int64
+			createdAt                time.Time
 		)
 		if err := rows.Scan(
 			&e.ID, &e.CustomerID, &workspaceID, &chainID, &e.AgentID, &e.Event, &e.Action,

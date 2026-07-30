@@ -21,7 +21,7 @@ import (
 	"github.com/onkernel/kernel/internal/plan"
 )
 
-func postExecute(t *testing.T, e *envTest, agentID, tokenID, customerID, decisionID string, body map[string]interface{}) int {
+func postExecute(t *testing.T, e *envTest, agentID, tokenID, customerID, decisionID string, body map[string]any) int {
 	t.Helper()
 	raw, _ := json.Marshal(body)
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, e.proxySrv.URL+"/v1/execute", bytes.NewReader(raw))
@@ -49,7 +49,7 @@ func TestExecutionVerification_CatchesParamDriftEndToEnd(t *testing.T) {
 	apiKey := e.seedCustomerWithAgent(t, "ev-paramdrift", plan.TierEnterprise)
 
 	// 1. Approve: agent declares amount 1000 to bank-A.
-	approved := map[string]interface{}{"amount": 1000.0, "currency": "GBP", "counterparty": "bank-A"}
+	approved := map[string]any{"amount": 1000.0, "currency": "GBP", "counterparty": "bank-A"}
 	status, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", approved)
 	if status >= 400 {
 		t.Fatalf("agent-action status=%d body=%+v", status, body)
@@ -61,8 +61,8 @@ func TestExecutionVerification_CatchesParamDriftEndToEnd(t *testing.T) {
 	}
 
 	// 2. Execute: the agent actually moves 1500 (amount mutated post-approval).
-	execStatus := postExecute(t, e, "ev-paramdrift-bot", tokenID, "ev-paramdrift", decisionID, map[string]interface{}{
-		"executed_params": map[string]interface{}{"amount": 1500.0, "currency": "GBP", "counterparty": "bank-A"},
+	execStatus := postExecute(t, e, "ev-paramdrift-bot", tokenID, "ev-paramdrift", decisionID, map[string]any{
+		"executed_params": map[string]any{"amount": 1500.0, "currency": "GBP", "counterparty": "bank-A"},
 	})
 	if execStatus >= 400 {
 		t.Fatalf("/v1/execute status=%d", execStatus)
@@ -123,7 +123,7 @@ func TestExecutionVerification_SandboxGateSilent(t *testing.T) {
 	defer e.close()
 	apiKey := e.seedCustomerWithAgent(t, "ev-sandbox", plan.TierSandbox)
 
-	approved := map[string]interface{}{"amount": 1000.0, "currency": "GBP", "counterparty": "bank-A"}
+	approved := map[string]any{"amount": 1000.0, "currency": "GBP", "counterparty": "bank-A"}
 	status, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", approved)
 	if status >= 400 {
 		t.Fatalf("agent-action status=%d", status)
@@ -131,8 +131,8 @@ func TestExecutionVerification_SandboxGateSilent(t *testing.T) {
 	tokenID, _ := body["token_id"].(string)
 	decisionID, _ := body["decision_id"].(string)
 
-	_ = postExecute(t, e, "ev-sandbox-bot", tokenID, "ev-sandbox", decisionID, map[string]interface{}{
-		"executed_params": map[string]interface{}{"amount": 1500.0, "currency": "GBP", "counterparty": "bank-A"},
+	_ = postExecute(t, e, "ev-sandbox-bot", tokenID, "ev-sandbox", decisionID, map[string]any{
+		"executed_params": map[string]any{"amount": 1500.0, "currency": "GBP", "counterparty": "bank-A"},
 	})
 
 	var n int

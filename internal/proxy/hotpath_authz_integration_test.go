@@ -5,8 +5,8 @@
 // negative: customer A must never touch customer B's resource, and a client
 // header must never widen the JWT's scope.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -73,8 +73,8 @@ func TestHotpath17_BlockedCustomerCannotExchangeToken(t *testing.T) {
 		t.Fatalf("block customer: %v", err)
 	}
 
-	body, _ := json.Marshal(map[string]interface{}{
-		"session_id": "irrelevant", "action": "execute_query", "target": "postgres", "params": map[string]interface{}{},
+	body, _ := json.Marshal(map[string]any{
+		"session_id": "irrelevant", "action": "execute_query", "target": "postgres", "params": map[string]any{},
 	})
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/v1/tokens", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+apiKey)
@@ -109,7 +109,7 @@ func TestHotpath18_CrossTenantApprovalRejected(t *testing.T) {
 	)
 
 	decide := func(jwt string) *http.Response {
-		body, _ := json.Marshal(map[string]interface{}{"id": pending.ID, "approved": true})
+		body, _ := json.Marshal(map[string]any{"id": pending.ID, "approved": true})
 		req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/api/approvals/decision", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+jwt)
 		req.Header.Set("Content-Type", "application/json")
@@ -151,7 +151,7 @@ func TestHotpath19_ListAgentsPostIgnoresCustomerHeader(t *testing.T) {
 	e.seedCustomerWithAgent(t, "tenant-b", plan.TierSandbox)
 	srv := authzServer(t, e.built)
 
-	body, _ := json.Marshal(map[string]interface{}{"id": "spoofed-agent", "name": "Spoofed", "allowed_actions": []string{}})
+	body, _ := json.Marshal(map[string]any{"id": "spoofed-agent", "name": "Spoofed", "allowed_actions": []string{}})
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/api/agents", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+mintJWT(t, "tenant-a"))
 	req.Header.Set("X-Customer-ID", "tenant-b") // attempt to widen scope
@@ -180,7 +180,7 @@ func TestHotpath19_RegisterAgentRequiresJWTAndIgnoresHeader(t *testing.T) {
 	srv := authzServer(t, e.built)
 
 	// No JWT → 401.
-	body, _ := json.Marshal(map[string]interface{}{"id": "noauth-agent", "name": "NoAuth"})
+	body, _ := json.Marshal(map[string]any{"id": "noauth-agent", "name": "NoAuth"})
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/api/agents/register", bytes.NewReader(body))
 	req.Header.Set("X-Customer-ID", "tenant-b")
 	req.Header.Set("Content-Type", "application/json")
@@ -194,7 +194,7 @@ func TestHotpath19_RegisterAgentRequiresJWTAndIgnoresHeader(t *testing.T) {
 	}
 
 	// JWT for A + spoofed header → registered under A.
-	body2, _ := json.Marshal(map[string]interface{}{"id": "jwt-agent", "name": "JWT Agent"})
+	body2, _ := json.Marshal(map[string]any{"id": "jwt-agent", "name": "JWT Agent"})
 	req2, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, srv.URL+"/api/agents/register", bytes.NewReader(body2))
 	req2.Header.Set("Authorization", "Bearer "+mintJWT(t, "tenant-a"))
 	req2.Header.Set("X-Customer-ID", "tenant-b")

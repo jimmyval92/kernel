@@ -4,31 +4,32 @@
 //
 // Six scenarios pinning the briefing's acceptance criteria:
 //
-//   TestAuditStream_PaginatesCursorStably
-//     5000 rows in, consumed in pages of 1000, exactly 5000 unique ids and
-//     zero overlap come out. Cursor is stable across pages.
+//	TestAuditStream_PaginatesCursorStably
+//	  5000 rows in, consumed in pages of 1000, exactly 5000 unique ids and
+//	  zero overlap come out. Cursor is stable across pages.
 //
-//   TestAuditStream_RequiresAuditReadScope
-//     full_access key → 200. audit:read-only key → 200. Empty-scope key
-//     → 403. Empty bearer → 401. limit=0/99999 → 400.
+//	TestAuditStream_RequiresAuditReadScope
+//	  full_access key → 200. audit:read-only key → 200. Empty-scope key
+//	  → 403. Empty bearer → 401. limit=0/99999 → 400.
 //
-//   TestAuditStream_CrossTenant
-//     Customer A's key cannot stream customer B's events. THE pin test.
-//     Forged cursor referencing B's real (chain_seq, id) → 0 rows, NOT 403.
+//	TestAuditStream_CrossTenant
+//	  Customer A's key cannot stream customer B's events. THE pin test.
+//	  Forged cursor referencing B's real (chain_seq, id) → 0 rows, NOT 403.
 //
-//   TestAuditStream_RateLimited
-//     >1 req/sec/customer returns 429 with Retry-After: 1.
+//	TestAuditStream_RateLimited
+//	  >1 req/sec/customer returns 429 with Retry-After: 1.
 //
-//   TestAuditStream_CursorSurvivesRestart
-//     Consume page 1. Close DB. Re-open + rebuild store. Resume from
-//     returned cursor. No gap, no duplicate.
+//	TestAuditStream_CursorSurvivesRestart
+//	  Consume page 1. Close DB. Re-open + rebuild store. Resume from
+//	  returned cursor. No gap, no duplicate.
 //
-//   TestAuditStream_IncludesUserLogin
-//     EventUserLogin lands in the stream (Sprint 03 §6 added it).
+//	TestAuditStream_IncludesUserLogin
+//	  EventUserLogin lands in the stream (Sprint 03 §6 added it).
 //
 // Run with:
-//   TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//     go test -tags=integration -run TestAuditStream ./internal/proxy/...
+//
+//	TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	  go test -tags=integration -run TestAuditStream ./internal/proxy/...
 package proxy_test
 
 import (
@@ -111,7 +112,7 @@ func fireAudit(t *testing.T, e *streamEnv, customerID string, n int) {
 			AgentID:    customerID + "-siem",
 			Event:      audit.EventActionExecuted,
 			Action:     fmt.Sprintf("test-action-%d", i),
-			Result:     map[string]interface{}{"i": i},
+			Result:     map[string]any{"i": i},
 			Tags:       []string{"siem-test"},
 		}); err != nil {
 			t.Fatalf("LogEvent %d: %v", i, err)

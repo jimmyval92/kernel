@@ -77,9 +77,9 @@ func (e *envTest) seedAgentWithAnchors(t *testing.T, customerID, suffix string, 
 // postDelegated is postAgentAction with an X-Kernel-Parent-Decision-Id header,
 // i.e. an action delegated by parentDecisionID. parentDecisionID="" sends no
 // header (the single-agent path).
-func (e *envTest) postDelegated(t *testing.T, apiKey, parentDecisionID, intent, action, target string, params map[string]interface{}) (int, map[string]interface{}) {
+func (e *envTest) postDelegated(t *testing.T, apiKey, parentDecisionID, intent, action, target string, params map[string]any) (int, map[string]any) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]interface{}{"action": action, "target": target, "params": params})
+	body, _ := json.Marshal(map[string]any{"action": action, "target": target, "params": params})
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, e.proxySrv.URL+"/v1/agent-action", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -93,7 +93,7 @@ func (e *envTest) postDelegated(t *testing.T, apiKey, parentDecisionID, intent, 
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	var b map[string]interface{}
+	var b map[string]any
 	json.Unmarshal(raw, &b)
 	return resp.StatusCode, b
 }
@@ -131,7 +131,7 @@ func TestA2ADelegation_StampsParentLinkageAndUnionsAnchors(t *testing.T) {
 	kycKey, _ := e.seedAgentWithAnchors(t, cust, "kyc", []string{"gdpr:art-22", "fca:sysc-6"})
 
 	// 1. Parent (root) decision — no parent header, depth 0.
-	st, body := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "lookup"})
+	st, body := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]any{"q": "lookup"})
 	if st >= 400 {
 		t.Fatalf("parent decision status=%d body=%+v", st, body)
 	}
@@ -144,7 +144,7 @@ func TestA2ADelegation_StampsParentLinkageAndUnionsAnchors(t *testing.T) {
 	}
 
 	// 2. KYC worker acts under the orchestrator's decision (depth 1).
-	st, body = e.postDelegated(t, kycKey, parentID, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "verify"})
+	st, body = e.postDelegated(t, kycKey, parentID, "data_access", "execute_query", "postgres", map[string]any{"q": "verify"})
 	if st >= 400 {
 		t.Fatalf("delegated decision status=%d body=%+v", st, body)
 	}
@@ -170,7 +170,7 @@ func TestA2ADelegation_StampsParentLinkageAndUnionsAnchors(t *testing.T) {
 	}
 
 	// 3. A third hop chains to the child (depth 2) — recursive linkage holds.
-	st, body = e.postDelegated(t, kycKey, childID, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "screen"})
+	st, body = e.postDelegated(t, kycKey, childID, "data_access", "execute_query", "postgres", map[string]any{"q": "screen"})
 	if st >= 400 {
 		t.Fatalf("grandchild status=%d body=%+v", st, body)
 	}
@@ -197,7 +197,7 @@ func TestA2ADelegation_CrossTenantIsIdenticalToNotFound(t *testing.T) {
 	attackerKey := e.seedCustomerWithAgent(t, "a2a-attacker", plan.TierEnterprise)
 
 	// Victim makes a real decision.
-	st, body := e.postDelegated(t, victimKey, "", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "v"})
+	st, body := e.postDelegated(t, victimKey, "", "data_access", "execute_query", "postgres", map[string]any{"q": "v"})
 	if st >= 400 {
 		t.Fatalf("victim decision status=%d", st)
 	}
@@ -207,9 +207,9 @@ func TestA2ADelegation_CrossTenantIsIdenticalToNotFound(t *testing.T) {
 	}
 
 	// Attacker delegates from the victim's decision id (cross-tenant) ...
-	xStatus, xBody := e.postDelegated(t, attackerKey, victimDecision, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "a"})
+	xStatus, xBody := e.postDelegated(t, attackerKey, victimDecision, "data_access", "execute_query", "postgres", map[string]any{"q": "a"})
 	// ... and from a fabricated id (not-found).
-	nfStatus, nfBody := e.postDelegated(t, attackerKey, "decision-does-not-exist", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "a"})
+	nfStatus, nfBody := e.postDelegated(t, attackerKey, "decision-does-not-exist", "data_access", "execute_query", "postgres", map[string]any{"q": "a"})
 
 	if xStatus != http.StatusNotFound || nfStatus != http.StatusNotFound {
 		t.Fatalf("cross-tenant=%d not-found=%d, want both 404 (no existence fingerprinting)", xStatus, nfStatus)
@@ -245,17 +245,17 @@ func TestA2ADelegation_DepthCapRejects(t *testing.T) {
 	apiKey := e.seedCustomerWithAgent(t, "a2a-depth", plan.TierEnterprise)
 
 	// Build a chain up to the cap (10). decision_id at depth d feeds the next hop.
-	_, body := e.postDelegated(t, apiKey, "", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "0"})
+	_, body := e.postDelegated(t, apiKey, "", "data_access", "execute_query", "postgres", map[string]any{"q": "0"})
 	prev, _ := body["decision_id"].(string)
 	for d := 1; d <= 10; d++ {
-		st, b := e.postDelegated(t, apiKey, prev, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "x"})
+		st, b := e.postDelegated(t, apiKey, prev, "data_access", "execute_query", "postgres", map[string]any{"q": "x"})
 		if st >= 400 {
 			t.Fatalf("hop %d unexpectedly rejected: status=%d (cap is 10, depth %d should be allowed)", d, st, d)
 		}
 		prev, _ = b["decision_id"].(string)
 	}
 	// prev is now a depth-10 decision; one more hop must be refused.
-	st, _ := e.postDelegated(t, apiKey, prev, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "over"})
+	st, _ := e.postDelegated(t, apiKey, prev, "data_access", "execute_query", "postgres", map[string]any{"q": "over"})
 	if st != http.StatusBadRequest {
 		t.Fatalf("delegation past depth cap: status=%d, want 400", st)
 	}
@@ -279,11 +279,11 @@ func TestAuditChain_WalksSubtreeScopedToTenant(t *testing.T) {
 	kycKey, _ := e.seedAgentWithAnchors(t, cust, "kyc", []string{"fca:sysc-6"})
 
 	// root (depth 0) → child (depth 1) → grandchild (depth 2).
-	_, b := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]interface{}{"q": "0"})
+	_, b := e.postDelegated(t, orchKey, "", "data_access", "execute_query", "postgres", map[string]any{"q": "0"})
 	root, _ := b["decision_id"].(string)
-	_, b = e.postDelegated(t, kycKey, root, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "1"})
+	_, b = e.postDelegated(t, kycKey, root, "data_access", "execute_query", "postgres", map[string]any{"q": "1"})
 	child, _ := b["decision_id"].(string)
-	_, b = e.postDelegated(t, kycKey, child, "data_access", "execute_query", "postgres", map[string]interface{}{"q": "2"})
+	_, b = e.postDelegated(t, kycKey, child, "data_access", "execute_query", "postgres", map[string]any{"q": "2"})
 	grand, _ := b["decision_id"].(string)
 
 	chain, err := e.built.AuditStore.ChainFrom(cust, root)

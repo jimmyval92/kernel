@@ -14,9 +14,9 @@ import (
 
 // Env var names. Surfaced as constants so logs/errors stay grep-able.
 const (
-	EnvClientID        = "KERNEL_SLACK_CLIENT_ID"
-	EnvClientSecret    = "KERNEL_SLACK_CLIENT_SECRET"
-	EnvSigningSecret   = "KERNEL_SLACK_SIGNING_SECRET"
+	EnvClientID         = "KERNEL_SLACK_CLIENT_ID"
+	EnvClientSecret     = "KERNEL_SLACK_CLIENT_SECRET"
+	EnvSigningSecret    = "KERNEL_SLACK_SIGNING_SECRET"
 	EnvOAuthRedirectURL = "KERNEL_SLACK_REDIRECT_URL"
 )
 
@@ -25,9 +25,9 @@ const (
 // errors so the OAuth-start handler can return 503 with a clear "Slack
 // integration not configured on this deploy" message instead of a 500.
 type AppConfig struct {
-	ClientID        string
-	ClientSecret    string
-	SigningSecret   string
+	ClientID         string
+	ClientSecret     string
+	SigningSecret    string
 	OAuthRedirectURL string
 }
 
@@ -38,8 +38,8 @@ type AppConfig struct {
 //   - users:read          → look up the approver after callback
 //   - users:read.email    → record approver_email per Audit-1 in QA's W1.9 plan
 //   - incoming-webhook    → triggers Slack's channel-picker UI at install
-//                           and returns {incoming_webhook.channel,channel_id}
-//                           which we persist as default_channel_id/name
+//     and returns {incoming_webhook.channel,channel_id}
+//     which we persist as default_channel_id/name
 var RequiredScopes = []string{
 	"chat:write",
 	"chat:write.public",

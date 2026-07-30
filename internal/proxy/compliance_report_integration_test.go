@@ -1,13 +1,15 @@
 //go:build integration
 
 // HTTP-level integration test for the compliance export (Feature 2 slice 1):
-//   GET /api/audit/report?scope=task&id=<chain_id>&format=general
+//
+//	GET /api/audit/report?scope=task&id=<chain_id>&format=general
+//
 // Seeds a chain of audit rows (structured + manual + legacy) and asserts the
 // general-format report renders them, plus a cross-tenant negative (customer B
 // cannot report customer A's chain).
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -33,7 +35,7 @@ func reportServer(t *testing.T, built *proxy.Built) *httptest.Server {
 	return srv
 }
 
-func getReport(t *testing.T, srv *httptest.Server, jwt, scope, id, format string) (int, map[string]interface{}) {
+func getReport(t *testing.T, srv *httptest.Server, jwt, scope, id, format string) (int, map[string]any) {
 	t.Helper()
 	url := srv.URL + "/api/audit/report?scope=" + scope + "&id=" + id + "&format=" + format
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
@@ -43,7 +45,7 @@ func getReport(t *testing.T, srv *httptest.Server, jwt, scope, id, format string
 		t.Fatalf("GET report: %v", err)
 	}
 	defer resp.Body.Close()
-	var body map[string]interface{}
+	var body map[string]any
 	json.NewDecoder(resp.Body).Decode(&body)
 	return resp.StatusCode, body
 }
@@ -95,7 +97,7 @@ func TestComplianceReport_TaskGeneral(t *testing.T) {
 	if ec, _ := body["event_count"].(float64); int(ec) != 3 {
 		t.Fatalf("event_count = %v, want 3", body["event_count"])
 	}
-	events, ok := body["events"].([]interface{})
+	events, ok := body["events"].([]any)
 	if !ok || len(events) != 3 {
 		t.Fatalf("events not a 3-element array: %+v", body["events"])
 	}
@@ -104,7 +106,7 @@ func TestComplianceReport_TaskGeneral(t *testing.T) {
 	// but rows can share a second, so assert by membership not index).
 	var sawControl, sawApprover, sawLegacy bool
 	for _, raw := range events {
-		ev, _ := raw.(map[string]interface{})
+		ev, _ := raw.(map[string]any)
 		if ev["control_id"] == "GOV-D-02" && ev["layer"] == "scanner" && ev["verdict"] == "BLOCKED" {
 			sawControl = true
 		}

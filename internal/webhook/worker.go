@@ -174,16 +174,16 @@ func (w *Worker) endpointForDelivery(endpointID string) (*Endpoint, error) {
 // SECRET RESOLUTION SEMANTICS — load-bearing for customers calling
 // /api/webhooks/{id}/rotate-secret while deliveries are in flight:
 //
-//   The secret used for the HMAC is read from the endpoint row at SIGN
-//   time (right here, every attempt), NOT at enqueue time. Concretely:
-//   a delivery row enqueued at T0 + a rotate-secret call at T1 + this
-//   attempt at T2 (where T0 < T1 < T2) will sign with the NEW secret.
+//	The secret used for the HMAC is read from the endpoint row at SIGN
+//	time (right here, every attempt), NOT at enqueue time. Concretely:
+//	a delivery row enqueued at T0 + a rotate-secret call at T1 + this
+//	attempt at T2 (where T0 < T1 < T2) will sign with the NEW secret.
 //
-//   The customer-facing contract is: "after rotating, update your
-//   verifier BEFORE re-enabling traffic — or in-flight deliveries will
-//   401 at your receiver." This is the simpler / safer semantic (we
-//   never need to persist multiple secret generations per endpoint).
-//   The /rotate-secret response body surfaces this warning.
+//	The customer-facing contract is: "after rotating, update your
+//	verifier BEFORE re-enabling traffic — or in-flight deliveries will
+//	401 at your receiver." This is the simpler / safer semantic (we
+//	never need to persist multiple secret generations per endpoint).
+//	The /rotate-secret response body surfaces this warning.
 //
 // REPLAY DEFENSE — the X-Kernel-Signature header carries `t=<unix>,v1=<hex>`
 // where the HMAC is over `unix + "." + body`. Receivers MUST reject any
@@ -297,4 +297,3 @@ func decryptSecret(enc *crypto.SecretEncrypter, blob []byte) ([]byte, error) {
 	}
 	return pt, nil
 }
-

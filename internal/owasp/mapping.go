@@ -33,7 +33,7 @@ func GetEnforcementReferences(event, action, result string) []Reference {
 			Description: "High-risk AI systems must be designed for effective oversight by natural persons.",
 			URL:         "https://artificialintelligenceact.eu/article/14/",
 		})
-		
+
 		if containsAny(result, "amount", "budget", "limit", "wallet") {
 			refs = append(refs, Reference{
 				ID:          "GOV-E-01",

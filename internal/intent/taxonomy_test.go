@@ -4,12 +4,12 @@ import "testing"
 
 func TestEvaluateDrift(t *testing.T) {
 	tests := []struct {
-		name     string
-		intent   string
-		action   string
-		target   string
-		wantOK   bool
-		wantMsg  string
+		name    string
+		intent  string
+		action  string
+		target  string
+		wantOK  bool
+		wantMsg string
 	}{
 		{
 			name:   "financial action matches financial intent",
@@ -27,20 +27,20 @@ func TestEvaluateDrift(t *testing.T) {
 			wantOK: true,
 		},
 		{
-			name:    "financial action drifts from data_access intent",
-			intent:  "data_access", action: "initiate_refund", target: "stripe",
+			name:   "financial action drifts from data_access intent",
+			intent: "data_access", action: "initiate_refund", target: "stripe",
 			wantOK:  false,
 			wantMsg: "action_drift",
 		},
 		{
-			name:    "wrong target drifts",
-			intent:  "financial", action: "initiate_refund", target: "postgres",
+			name:   "wrong target drifts",
+			intent: "financial", action: "initiate_refund", target: "postgres",
 			wantOK:  false,
 			wantMsg: "target_drift",
 		},
 		{
-			name:    "unrecognised intent category",
-			intent:  "unknown_category", action: "anything", target: "",
+			name:   "unrecognised intent category",
+			intent: "unknown_category", action: "anything", target: "",
 			wantOK:  false,
 			wantMsg: "unrecognised_intent_category",
 		},

@@ -15,7 +15,7 @@
 // SEVEN spec column references don't exist as written; the underlying data
 // does, but under different shapes. The corrected mapping enforced here:
 //
-//   - audit_events.verdict is hardcoded '' on INSERT (pg_store.go:169).
+//   - audit_events.verdict is hardcoded ” on INSERT (pg_store.go:169).
 //     Filter on the event column. REQUIRE_HUMAN ⇔ event='escalated'.
 //   - 'hitl_resolved' is not an event. Resolutions are 'approved'/'rejected'.
 //   - audit_events.parent_audit_id does not exist; join resolution↔escalation
@@ -57,13 +57,13 @@ const UnderwriterFormatVersion = "underwriter-v1"
 // UnderwriterPreamble carries the spec §2.1 fixed header. Mirrors the JSON
 // shape an underwriter / broker reviews on receipt.
 type UnderwriterPreamble struct {
-	Title                string                 `json:"title"`
-	Framing              string                 `json:"framing"`
-	FormatVersion        string                 `json:"format_version"`
-	RegulatoryReferences []string               `json:"regulatory_references"`
-	SystemIdentification map[string]interface{} `json:"system_identification"`
-	Attestation          *Attestation           `json:"attestation,omitempty"`
-	Disclaimer           string                 `json:"disclaimer"`
+	Title                string         `json:"title"`
+	Framing              string         `json:"framing"`
+	FormatVersion        string         `json:"format_version"`
+	RegulatoryReferences []string       `json:"regulatory_references"`
+	SystemIdentification map[string]any `json:"system_identification"`
+	Attestation          *Attestation   `json:"attestation,omitempty"`
+	Disclaimer           string         `json:"disclaimer"`
 }
 
 // RequiredEscalationRow is the §3 projection per row: one required escalation
@@ -72,20 +72,20 @@ type UnderwriterPreamble struct {
 // outcome, resolver_email, resolved_at, override_source, summary,
 // regulatory_anchor. NDJSON serialisation honours this struct order.
 type RequiredEscalationRow struct {
-	DecisionID            string   `json:"decision_id"`
-	AgentID               string   `json:"agent_id"`
-	ChainID               string   `json:"chain_id,omitempty"`
-	EscalationRequiredAt  string   `json:"escalation_required_at"` // RFC3339 UTC
-	Action                string   `json:"action,omitempty"`
-	Outcome               string   `json:"outcome"` // occurred|failed_ttl|failed_override|pending
-	ResolverEmail         string   `json:"resolver_email,omitempty"`
-	ResolvedAt            string   `json:"resolved_at,omitempty"`
-	OverrideSource        string   `json:"override_source,omitempty"` // "admin" when failed_override
-	PendingStatus         string   `json:"pending_status,omitempty"`
-	ResolverVerdict       string   `json:"resolver_verdict,omitempty"`
-	Summary               string   `json:"summary,omitempty"`
-	PolicyVersionID       string   `json:"policy_version_id,omitempty"` // empty until persisted in rationale
-	RegulatoryAnchor      []string `json:"regulatory_anchor,omitempty"`
+	DecisionID           string   `json:"decision_id"`
+	AgentID              string   `json:"agent_id"`
+	ChainID              string   `json:"chain_id,omitempty"`
+	EscalationRequiredAt string   `json:"escalation_required_at"` // RFC3339 UTC
+	Action               string   `json:"action,omitempty"`
+	Outcome              string   `json:"outcome"` // occurred|failed_ttl|failed_override|pending
+	ResolverEmail        string   `json:"resolver_email,omitempty"`
+	ResolvedAt           string   `json:"resolved_at,omitempty"`
+	OverrideSource       string   `json:"override_source,omitempty"` // "admin" when failed_override
+	PendingStatus        string   `json:"pending_status,omitempty"`
+	ResolverVerdict      string   `json:"resolver_verdict,omitempty"`
+	Summary              string   `json:"summary,omitempty"`
+	PolicyVersionID      string   `json:"policy_version_id,omitempty"` // empty until persisted in rationale
+	RegulatoryAnchor     []string `json:"regulatory_anchor,omitempty"`
 	// ReconciliationResult is populated from execution_reconciled.result (or
 	// rationale->>'result' on the linked reconciliation row) once PSE's
 	// execution-verification work lands. Wired now; empty for every row
@@ -107,14 +107,14 @@ type EscalationOutcomeSummary struct {
 // field, same scope/id/customer_id triad), with the underwriter-specific
 // preamble + section blocks the spec mandates.
 type UnderwriterReport struct {
-	Scope         string                   `json:"scope"`        // "agent"
-	Format        string                   `json:"format"`       // "underwriter"
-	CustomerID    string                   `json:"customer_id"`
-	AgentID       string                   `json:"agent_id"`
-	PeriodStart   string                   `json:"period_start"` // RFC3339 UTC
-	PeriodEnd     string                   `json:"period_end"`   // RFC3339 UTC
-	GeneratedAt   string                   `json:"generated_at"`
-	Preamble      UnderwriterPreamble      `json:"preamble"`
+	Scope              string              `json:"scope"`  // "agent"
+	Format             string              `json:"format"` // "underwriter"
+	CustomerID         string              `json:"customer_id"`
+	AgentID            string              `json:"agent_id"`
+	PeriodStart        string              `json:"period_start"` // RFC3339 UTC
+	PeriodEnd          string              `json:"period_end"`   // RFC3339 UTC
+	GeneratedAt        string              `json:"generated_at"`
+	Preamble           UnderwriterPreamble `json:"preamble"`
 	RequiredEscalation EscalationSection   `json:"required_escalation_evidence"`
 	AggregatedMetrics  AggregatedMetrics   `json:"aggregated_metrics"`
 }
@@ -130,7 +130,7 @@ type EscalationSection struct {
 // Implemented by *sql.DB (and a fake in tests so the renderer can be unit-
 // tested without spinning a Postgres container).
 type UnderwriterQueryer interface {
-	QueryContext(ctx context.Context, query string, args ...interface{}) (*sql.Rows, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
 // underwriterDisclaimer is verbatim §2.1 disclaimer text. Locked phrasing —
@@ -268,20 +268,20 @@ ORDER BY e.escalation_required_at ASC
 	var out []RequiredEscalationRow
 	for rows.Next() {
 		var (
-			row              RequiredEscalationRow
-			chainID          sql.NullString
-			ts               time.Time
-			resolvedAt       time.Time
-			hasResolution    bool
-			anchors          []byte // pq.StringArray scans into a []string; we don't depend on lib/pq here, so read as JSON-compatible text array via Postgres array-to-json. See note below.
-			_                = anchors
+			row           RequiredEscalationRow
+			chainID       sql.NullString
+			ts            time.Time
+			resolvedAt    time.Time
+			hasResolution bool
+			anchors       []byte // pq.StringArray scans into a []string; we don't depend on lib/pq here, so read as JSON-compatible text array via Postgres array-to-json. See note below.
+			_             = anchors
 		)
 		// We deliberately scan regulatory_anchor through pq.StringArray to
 		// avoid coupling this file to lib/pq's array type. The audit pkg
 		// already imports lib/pq; reuse its scan helper through the
 		// underlying *sql.Rows scan. For test fakes we accept a JSON-array
 		// text representation too — see scanRegulatoryAnchor.
-		var rawAnchors interface{}
+		var rawAnchors any
 		if err := rows.Scan(
 			&row.DecisionID,
 			&row.AgentID,
@@ -341,7 +341,7 @@ ORDER BY e.escalation_required_at ASC
 // like '{a,b,c}') or a []string slice (pq.StringArray) or nil and returns a
 // []string. Keeps the renderer query independent of lib/pq's concrete type
 // so the test fake can hand back native []string.
-func scanRegulatoryAnchor(v interface{}) []string {
+func scanRegulatoryAnchor(v any) []string {
 	switch t := v.(type) {
 	case nil:
 		return nil
@@ -414,7 +414,7 @@ func RenderUnderwriterReport(
 	customerID, agentID string,
 	periodStart, periodEnd time.Time,
 	attestation *Attestation,
-	retentionWindow map[string]interface{},
+	retentionWindow map[string]any,
 	generatedAt time.Time,
 ) (UnderwriterReport, error) {
 	rows, err := RenderRequiredEscalationEvidence(ctx, db, customerID, agentID, periodStart, periodEnd)
@@ -426,7 +426,7 @@ func RenderUnderwriterReport(
 		return UnderwriterReport{}, err
 	}
 
-	sysIdent := map[string]interface{}{
+	sysIdent := map[string]any{
 		"customer_id":  customerID,
 		"agent_id":     agentID,
 		"period_start": periodStart.UTC().Format(time.RFC3339),
@@ -475,7 +475,7 @@ func RenderUnderwriterReport(
 func WriteUnderwriterNDJSON(w io.Writer, r UnderwriterReport) error {
 	enc := json.NewEncoder(w)
 	// preamble
-	if err := enc.Encode(map[string]interface{}{
+	if err := enc.Encode(map[string]any{
 		"kind":     "preamble",
 		"preamble": r.Preamble,
 		"scope":    r.Scope,
@@ -491,7 +491,7 @@ func WriteUnderwriterNDJSON(w io.Writer, r UnderwriterReport) error {
 		return err
 	}
 	// section header (escalation summary)
-	if err := enc.Encode(map[string]interface{}{
+	if err := enc.Encode(map[string]any{
 		"kind":    "required_escalation_summary",
 		"summary": r.RequiredEscalation.Summary,
 	}); err != nil {
@@ -499,7 +499,7 @@ func WriteUnderwriterNDJSON(w io.Writer, r UnderwriterReport) error {
 	}
 	// one line per escalation row
 	for _, row := range r.RequiredEscalation.Rows {
-		if err := enc.Encode(map[string]interface{}{
+		if err := enc.Encode(map[string]any{
 			"kind": "required_escalation_row",
 			"row":  row,
 		}); err != nil {
@@ -507,7 +507,7 @@ func WriteUnderwriterNDJSON(w io.Writer, r UnderwriterReport) error {
 		}
 	}
 	// aggregated metrics
-	if err := enc.Encode(map[string]interface{}{
+	if err := enc.Encode(map[string]any{
 		"kind":    "aggregated_metrics",
 		"metrics": r.AggregatedMetrics,
 	}); err != nil {

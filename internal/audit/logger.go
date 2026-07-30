@@ -107,22 +107,22 @@ type AuditEntry struct {
 	// (every verdict type — ALLOW, DENY, REQUIRE_HUMAN, BLOCKED — propagates
 	// the anchors). Stored as TEXT[] in `audit_events.regulatory_anchor`
 	// with a GIN index for the OR-semantics filter on `GET /api/audit`.
-	RegulatoryAnchor []string                 `json:"regulatory_anchor,omitempty"`
-	ChainID          string                   `json:"chain_id,omitempty"`
-	Timestamp        string                   `json:"timestamp"`
-	Event            Event                    `json:"event"`
-	AgentID          string                   `json:"agent_id,omitempty"`
-	Action           string                   `json:"action,omitempty"`
-	Amount           float64                  `json:"amount,omitempty"`
-	Currency         string                   `json:"currency,omitempty"`
-	Result           interface{}              `json:"result,omitempty"`
-	ReasoningTrace   string                   `json:"reasoning_trace,omitempty"`
-	Alternatives     []map[string]interface{} `json:"alternatives,omitempty"`
-	DurationMs       int64                    `json:"duration_ms,omitempty"`
-	Tags             []string                 `json:"tags,omitempty"`
-	References       []owasp.Reference        `json:"references,omitempty"`
-	DecisionSource   string                   `json:"decision_source,omitempty"`
-	Approver         string                   `json:"approver,omitempty"`
+	RegulatoryAnchor []string          `json:"regulatory_anchor,omitempty"`
+	ChainID          string            `json:"chain_id,omitempty"`
+	Timestamp        string            `json:"timestamp"`
+	Event            Event             `json:"event"`
+	AgentID          string            `json:"agent_id,omitempty"`
+	Action           string            `json:"action,omitempty"`
+	Amount           float64           `json:"amount,omitempty"`
+	Currency         string            `json:"currency,omitempty"`
+	Result           any               `json:"result,omitempty"`
+	ReasoningTrace   string            `json:"reasoning_trace,omitempty"`
+	Alternatives     []map[string]any  `json:"alternatives,omitempty"`
+	DurationMs       int64             `json:"duration_ms,omitempty"`
+	Tags             []string          `json:"tags,omitempty"`
+	References       []owasp.Reference `json:"references,omitempty"`
+	DecisionSource   string            `json:"decision_source,omitempty"`
+	Approver         string            `json:"approver,omitempty"`
 	// ParentAuditID (Sprint 04, GOV-V-01) — links a child row to a parent
 	// decision. Set on execution_reconciled rows (→ the originating decision)
 	// and, when A2A revives, on delegation rows. Empty for ordinary rows.

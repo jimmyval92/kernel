@@ -68,7 +68,7 @@ type ProxyHandler struct {
 	// login / playground-try events as Notion rows. nil = unconfigured no-op;
 	// every call is fire-and-forget so it never blocks auth flows.
 	NotionNotifier *notion.Notifier
-	SecretEnc        *crypto.SecretEncrypter
+	SecretEnc      *crypto.SecretEncrypter
 
 	// Sprint 03 §4 — outbound webhooks. Trigger sites call
 	// h.WebhookDispatcher.EmitEvent(...) after their existing audit.Log.
@@ -137,18 +137,18 @@ type SessionRequest struct {
 }
 
 type AlternativeAction struct {
-	Action string                 `json:"action"`
-	Target string                 `json:"target,omitempty"`
-	Reason string                 `json:"reason,omitempty"`
-	Params map[string]interface{} `json:"params,omitempty"`
+	Action string         `json:"action"`
+	Target string         `json:"target,omitempty"`
+	Reason string         `json:"reason,omitempty"`
+	Params map[string]any `json:"params,omitempty"`
 }
 
 type TokenRequest struct {
-	SessionID    string                 `json:"session_id"`
-	Action       string                 `json:"action"`
-	Target       string                 `json:"target"`
-	Params       map[string]interface{} `json:"params"`
-	Alternatives []AlternativeAction    `json:"alternatives,omitempty"`
+	SessionID    string              `json:"session_id"`
+	Action       string              `json:"action"`
+	Target       string              `json:"target"`
+	Params       map[string]any      `json:"params"`
+	Alternatives []AlternativeAction `json:"alternatives,omitempty"`
 }
 
 type TokenResponse struct {
@@ -168,12 +168,12 @@ type CallingContext struct {
 
 // AgentActionRequest is the unified request body for POST /v1/agent-action
 type AgentActionRequest struct {
-	Action         string                 `json:"action"`
-	Target         string                 `json:"target"`
-	Params         map[string]interface{} `json:"params"`
-	ReasoningTrace string                 `json:"reasoning_trace,omitempty"`
-	Alternatives   []AlternativeAction    `json:"alternatives,omitempty"`
-	CallingContext *CallingContext        `json:"calling_context,omitempty"`
+	Action         string              `json:"action"`
+	Target         string              `json:"target"`
+	Params         map[string]any      `json:"params"`
+	ReasoningTrace string              `json:"reasoning_trace,omitempty"`
+	Alternatives   []AlternativeAction `json:"alternatives,omitempty"`
+	CallingContext *CallingContext     `json:"calling_context,omitempty"`
 }
 
 // AgentActionResponse is the unified response for POST /v1/agent-action
@@ -184,11 +184,11 @@ type AgentActionResponse struct {
 	// DecisionID (Sprint 04, GOV-V-01) — audit-event id of the ALLOW decision.
 	// The agent stamps it as X-Kernel-Decision-Id on the /v1/execute egress so
 	// Kernel links the reconciliation row back to this decision.
-	DecisionID string                 `json:"decision_id,omitempty"`
-	Result     map[string]interface{} `json:"result,omitempty"`
-	Reason     string                 `json:"reason,omitempty"`
-	Violations interface{}            `json:"violations,omitempty"`
-	Message    string                 `json:"message,omitempty"`
+	DecisionID string         `json:"decision_id,omitempty"`
+	Result     map[string]any `json:"result,omitempty"`
+	Reason     string         `json:"reason,omitempty"`
+	Violations any            `json:"violations,omitempty"`
+	Message    string         `json:"message,omitempty"`
 }
 
 type RegistrationRequest struct {

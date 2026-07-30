@@ -5,8 +5,8 @@
 // it gets 404 and A's policy is left untouched. Same-customer updates still
 // work. Reuses setupEnv / seedCustomerWithAgent / mintJWT from sibling files.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (

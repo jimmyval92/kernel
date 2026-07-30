@@ -467,11 +467,11 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 	}
 
 	// 8a. Evaluate Counterfactual Alternatives
-	var evaluatedAlts []map[string]interface{}
+	var evaluatedAlts []map[string]any
 	if len(req.Alternatives) > 0 {
 		for _, alt := range req.Alternatives {
 			altRes, _ := h.Engine.Evaluate(r.Context(), agent.ID, alt.Action, alt.Params)
-			evaluatedAlts = append(evaluatedAlts, map[string]interface{}{
+			evaluatedAlts = append(evaluatedAlts, map[string]any{
 				"action":         alt.Action,
 				"reason":         alt.Reason,
 				"would_approve":  altRes != nil && altRes.Approved,
@@ -596,7 +596,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 		h.emailHITLPending(r.Context(), agent.CustomerID, pending.ID, &escalationRationale)
 
 		// Sprint 03 §4 — emit hitl.requested.
-		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]interface{}{
+		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]any{
 			"customer_id": agent.CustomerID,
 			"agent_id":    agent.ID,
 			"approval_id": pending.ID,
@@ -686,7 +686,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 			Status:     "executed",
 			TokenID:    tok.ID,
 			DecisionID: decisionID,
-			Result:     map[string]interface{}{"message": "Action approved and executed.", "token_id": tok.ID},
+			Result:     map[string]any{"message": "Action approved and executed.", "token_id": tok.ID},
 			Message:    fmt.Sprintf("Action %q approved and executed (no downstream webhook configured).", req.Action),
 		})
 		return
@@ -712,7 +712,7 @@ func (h *ProxyHandler) HandleAgentAction(w http.ResponseWriter, r *http.Request)
 
 	defer resp.Body.Close()
 	bodyBytes, _ := io.ReadAll(resp.Body)
-	var resultMap map[string]interface{}
+	var resultMap map[string]any
 	json.Unmarshal(bodyBytes, &resultMap)
 
 	h.CircuitManager.GetBreaker(agent.ID).RecordSpend(amount)
@@ -894,7 +894,7 @@ func (h *ProxyHandler) respondSecurityBlock(w http.ResponseWriter, chainID strin
 
 // encryptResult encrypts a webhook result map using the customer's registered public key.
 // Returns nil if encryption is required but cannot be performed (caller must block the response).
-func (h *ProxyHandler) encryptResult(resultMap map[string]interface{}, customerID, chainID, agentID, action string) map[string]interface{} {
+func (h *ProxyHandler) encryptResult(resultMap map[string]any, customerID, chainID, agentID, action string) map[string]any {
 	cust, err := h.CustomerStore.GetCustomer(customerID)
 	if err != nil || cust.PublicKeyPEM == "" {
 		slog.Error("encryption_enabled but no public key registered — blocking response", "customer_id", customerID)
@@ -929,7 +929,7 @@ func (h *ProxyHandler) encryptResult(resultMap map[string]interface{}, customerI
 		Tags:       []string{"encryption"},
 	})
 
-	return map[string]interface{}{
+	return map[string]any{
 		"encrypted":   true,
 		"ciphertext":  base64.StdEncoding.EncodeToString(payload.Ciphertext),
 		"wrapped_dek": base64.StdEncoding.EncodeToString(payload.WrappedDEK),

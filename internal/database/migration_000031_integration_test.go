@@ -4,8 +4,8 @@
 // explicitly (not Steps) so future migrations don't re-point it. Reuses
 // newMigrator / columnExists from migration_000030_integration_test.go.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/database/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/database/...
 package database
 
 import (

@@ -27,7 +27,7 @@ import (
 // destinations, or webhook payloads filtered by recipient), this
 // function becomes the right place to consult the resolver. Until then,
 // the §4 webhook system stays orthogonal to §5 preferences.
-func (h *ProxyHandler) emitWebhook(ctx context.Context, customerID string, eventType webhook.EventType, payload interface{}) {
+func (h *ProxyHandler) emitWebhook(ctx context.Context, customerID string, eventType webhook.EventType, payload any) {
 	if h == nil || h.WebhookDispatcher == nil || customerID == "" {
 		return
 	}

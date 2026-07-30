@@ -104,7 +104,7 @@ func (h *ProxyHandler) HandleCreateWebhookEndpoint(w http.ResponseWriter, r *htt
 		http.Error(w, "Failed to persist webhook endpoint", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusCreated, map[string]interface{}{
+	writeJSON(w, http.StatusCreated, map[string]any{
 		"id":                  ep.ID,
 		"url":                 ep.URL,
 		"enabled_event_types": ep.EnabledEventTypes,
@@ -127,9 +127,9 @@ func (h *ProxyHandler) HandleListWebhookEndpoints(w http.ResponseWriter, r *http
 		http.Error(w, "Failed to list endpoints", http.StatusInternalServerError)
 		return
 	}
-	out := make([]map[string]interface{}, 0, len(eps))
+	out := make([]map[string]any, 0, len(eps))
 	for _, e := range eps {
-		out = append(out, map[string]interface{}{
+		out = append(out, map[string]any{
 			"id":                  e.ID,
 			"url":                 e.URL,
 			"enabled":             e.Enabled,
@@ -152,9 +152,9 @@ func (h *ProxyHandler) HandlePatchWebhookEndpoint(w http.ResponseWriter, r *http
 		return
 	}
 	var req struct {
-		URL                *string   `json:"url,omitempty"`
-		Enabled            *bool     `json:"enabled,omitempty"`
-		EnabledEventTypes  *[]string `json:"enabled_event_types,omitempty"`
+		URL               *string   `json:"url,omitempty"`
+		Enabled           *bool     `json:"enabled,omitempty"`
+		EnabledEventTypes *[]string `json:"enabled_event_types,omitempty"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		http.Error(w, "Invalid body", http.StatusBadRequest)
@@ -224,7 +224,7 @@ func (h *ProxyHandler) HandleRotateWebhookSecret(w http.ResponseWriter, r *http.
 		http.Error(w, "Failed to rotate secret", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"secret": plain,
 		"message": "New secret minted — old secret is invalidated. Update your verifier with the new secret BEFORE the next delivery, " +
 			"or in-flight deliveries (and all future retries) will 401 at your receiver. Kernel signs every delivery with whatever " +
@@ -276,17 +276,17 @@ func (h *ProxyHandler) HandleListWebhookDeliveries(w http.ResponseWriter, r *htt
 		http.Error(w, "Failed to list deliveries", http.StatusInternalServerError)
 		return
 	}
-	out := make([]map[string]interface{}, 0, len(rows))
+	out := make([]map[string]any, 0, len(rows))
 	for _, d := range rows {
-		row := map[string]interface{}{
-			"id":                    d.ID,
-			"event_type":            d.EventType,
-			"event_id":              d.EventID,
-			"attempt_count":         d.AttemptCount,
-			"created_at":            d.CreatedAt.UTC().Format(time.RFC3339),
-			"delivered":             d.DeliveredAt != nil,
-			"failed_permanently":    d.FailedPermanentlyAt != nil,
-			"last_response_status":  d.LastResponseStatus,
+		row := map[string]any{
+			"id":                   d.ID,
+			"event_type":           d.EventType,
+			"event_id":             d.EventID,
+			"attempt_count":        d.AttemptCount,
+			"created_at":           d.CreatedAt.UTC().Format(time.RFC3339),
+			"delivered":            d.DeliveredAt != nil,
+			"failed_permanently":   d.FailedPermanentlyAt != nil,
+			"last_response_status": d.LastResponseStatus,
 		}
 		if d.LastResponseBody != "" {
 			row["last_response_body"] = d.LastResponseBody

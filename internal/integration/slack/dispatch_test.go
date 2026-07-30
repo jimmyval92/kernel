@@ -17,8 +17,8 @@ import (
 // params. This test parses the actual POST body and asserts on the shape.
 func TestPostApproval_HappyPath_PayloadShape(t *testing.T) {
 	const (
-		expectedBotToken  = "xoxb-1234-test"
-		expectedChannel   = "C_APPROVALS"
+		expectedBotToken   = "xoxb-1234-test"
+		expectedChannel    = "C_APPROVALS"
 		expectedApprovalID = "appr_abc123"
 	)
 	var receivedBody []byte
@@ -42,7 +42,7 @@ func TestPostApproval_HappyPath_PayloadShape(t *testing.T) {
 		AgentName:   "Finance Bot",
 		AgentID:     "agt_xyz",
 		Action:      "wire_transfer",
-		Params:      map[string]interface{}{"amount": 5000, "currency": "USD"},
+		Params:      map[string]any{"amount": 5000, "currency": "USD"},
 		MatchedRule: "amount > 1000 requires human approval",
 		ExpiresAt:   time.Date(2026, 5, 27, 14, 0, 0, 0, time.UTC),
 	})
@@ -64,18 +64,18 @@ func TestPostApproval_HappyPath_PayloadShape(t *testing.T) {
 		t.Fatalf("channel: %q", sent.Channel)
 	}
 	// Headline (header block) must include the action.
-	header := sent.Blocks[0]["text"].(map[string]interface{})["text"].(string)
+	header := sent.Blocks[0]["text"].(map[string]any)["text"].(string)
 	if !strings.Contains(header, "wire_transfer") {
 		t.Fatalf("header missing action: %q", header)
 	}
 	// Both buttons must carry the approval_id as their `value`.
 	actions := sent.Blocks[len(sent.Blocks)-1]
-	elements := actions["elements"].([]interface{})
+	elements := actions["elements"].([]any)
 	if len(elements) != 2 {
 		t.Fatalf("expected 2 buttons, got %d", len(elements))
 	}
 	for _, el := range elements {
-		em := el.(map[string]interface{})
+		em := el.(map[string]any)
 		if v, _ := em["value"].(string); v != expectedApprovalID {
 			t.Fatalf("button value: want %q, got %q", expectedApprovalID, v)
 		}
@@ -106,8 +106,8 @@ func TestPostApproval_RedactsSensitiveParams(t *testing.T) {
 		ApprovalID: "appr_redact",
 		AgentName:  "Bot",
 		Action:     "deploy",
-		Params: map[string]interface{}{
-			"auth_key": "sk_live_aaaaaaaaaaaaaaaaaaaaaaaa",
+		Params: map[string]any{
+			"auth_key":     "sk_live_aaaaaaaaaaaaaaaaaaaaaaaa",
 			"customer_ssn": "123-45-6789",
 		},
 		ExpiresAt: time.Now().Add(24 * time.Hour),
@@ -193,7 +193,7 @@ func TestBuildApprovalMessage_EmptyParamsShowsNone(t *testing.T) {
 	// Find the Parameters section.
 	var paramsText string
 	for _, b := range blocks {
-		if tx, ok := b["text"].(map[string]interface{}); ok {
+		if tx, ok := b["text"].(map[string]any); ok {
 			if s, _ := tx["text"].(string); strings.Contains(s, "Parameters") {
 				paramsText = s
 			}
@@ -205,7 +205,7 @@ func TestBuildApprovalMessage_EmptyParamsShowsNone(t *testing.T) {
 }
 
 func TestPostThreadReply_PostsThreadTS(t *testing.T) {
-	var received map[string]interface{}
+	var received map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		_ = json.Unmarshal(body, &received)

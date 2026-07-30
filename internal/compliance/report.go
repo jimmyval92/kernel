@@ -166,7 +166,7 @@ func buildReportEvents(entries []audit.AuditEntry) []ReportEvent {
 
 // resultText renders an audit entry's Result (interface{}) as a string for the
 // legacy fallback. Strings pass through; structured results are JSON-encoded.
-func resultText(v interface{}) string {
+func resultText(v any) string {
 	if v == nil {
 		return ""
 	}

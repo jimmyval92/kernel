@@ -58,10 +58,10 @@ func GenerateBackupCodes() ([]string, error) {
 
 // HashBackupCode bcrypt-hashes a single plaintext code for storage. We use
 // bcrypt (not the SHA-256 we picked for verification/reset tokens) because:
-//   * Codes are user-typed values with much LOWER effective entropy (a typo
+//   - Codes are user-typed values with much LOWER effective entropy (a typo
 //     or muscle-memory pattern is plausible). Bcrypt's slow-by-design
 //     property defends if the DB hash table leaks.
-//   * Codes are checked at most once per code — bcrypt's ~50ms latency is
+//   - Codes are checked at most once per code — bcrypt's ~50ms latency is
 //     fine for a once-per-emergency operation. The reset-token path was
 //     hashed in SHA-256 because that hashes on EVERY forgot-password call
 //     (rate-limit lookup) and bcrypt at that rate would matter.

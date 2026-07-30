@@ -210,7 +210,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		audit.Log(audit.AuditEntry{Event: audit.EventCircuitTrip, AgentID: agent.ID, ChainID: chainID, Result: msg})
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusServiceUnavailable)
-		json.NewEncoder(w).Encode(map[string]interface{}{"status": "circuit_open", "error": msg})
+		json.NewEncoder(w).Encode(map[string]any{"status": "circuit_open", "error": msg})
 		return
 	}
 
@@ -337,12 +337,12 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 	}
 
 	// 2a. Evaluate Counterfactual Alternatives if present
-	var evaluatedAlts []map[string]interface{}
+	var evaluatedAlts []map[string]any
 	if len(req.Alternatives) > 0 {
 		for _, alt := range req.Alternatives {
 			altRes, _ := h.Engine.Evaluate(r.Context(), agent.ID, alt.Action, alt.Params)
 
-			evaluatedAlts = append(evaluatedAlts, map[string]interface{}{
+			evaluatedAlts = append(evaluatedAlts, map[string]any{
 				"action":         alt.Action,
 				"reason":         alt.Reason,
 				"would_approve":  altRes != nil && altRes.Approved,
@@ -412,7 +412,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 		h.emailHITLPending(r.Context(), agent.CustomerID, pending.ID, nil)
 
 		// Sprint 03 §4 — emit hitl.requested.
-		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]interface{}{
+		h.emitWebhook(r.Context(), agent.CustomerID, webhook.EventHITLRequested, map[string]any{
 			"customer_id": agent.CustomerID,
 			"agent_id":    agent.ID,
 			"approval_id": pending.ID,
@@ -424,7 +424,7 @@ func (h *ProxyHandler) HandleTokenExchange(w http.ResponseWriter, r *http.Reques
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":      "pending_approval",
 			"approval_id": pending.ID,
 			"message":     "Amount exceeds auto-approval threshold. Manual confirmation required.",
@@ -558,13 +558,13 @@ func (h *ProxyHandler) HandleExecution(w http.ResponseWriter, r *http.Request) {
 			Result:     fmt.Sprintf("webhook_failed: %v", err),
 		})
 		w.WriteHeader(http.StatusInternalServerError)
-		json.NewEncoder(w).Encode(map[string]interface{}{"error": "Failed to call customer backend", "status": "failed"})
+		json.NewEncoder(w).Encode(map[string]any{"error": "Failed to call customer backend", "status": "failed"})
 		return
 	}
 
 	defer resp.Body.Close()
 	bodyBytes, _ := io.ReadAll(resp.Body)
-	var resultMap map[string]interface{}
+	var resultMap map[string]any
 	json.Unmarshal(bodyBytes, &resultMap)
 
 	h.CircuitManager.GetBreaker(agentID).RecordSpend(tok.Scope.Amount)
@@ -576,7 +576,7 @@ func (h *ProxyHandler) HandleExecution(w http.ResponseWriter, r *http.Request) {
 		if resultMap == nil {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusInternalServerError)
-			json.NewEncoder(w).Encode(map[string]interface{}{
+			json.NewEncoder(w).Encode(map[string]any{
 				"status": "blocked",
 				"reason": "Encryption required but not available. Register a public key for this customer.",
 			})
@@ -598,7 +598,7 @@ func (h *ProxyHandler) HandleExecution(w http.ResponseWriter, r *http.Request) {
 	}
 	audit.Log(logEntry)
 
-	proxyResp := map[string]interface{}{
+	proxyResp := map[string]any{
 		"status":         "executed",
 		"token_consumed": true,
 		"action":         tok.Scope.Action,

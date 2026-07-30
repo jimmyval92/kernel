@@ -36,14 +36,14 @@ func NewDispatcher(store *PgStore) *Dispatcher { return &Dispatcher{store: store
 // resource (the agent for agent.registered, the customer being activated
 // for customer.activated, etc.). Tenant scoping is a write-time invariant
 // — the store's ListEnabledEndpointsForEvent strictly filters by this id.
-func (d *Dispatcher) EmitEvent(_ context.Context, customerID string, eventType EventType, payload interface{}) {
+func (d *Dispatcher) EmitEvent(_ context.Context, customerID string, eventType EventType, payload any) {
 	if d == nil || d.store == nil || customerID == "" {
 		return
 	}
 	go d.emit(customerID, eventType, payload)
 }
 
-func (d *Dispatcher) emit(customerID string, eventType EventType, payload interface{}) {
+func (d *Dispatcher) emit(customerID string, eventType EventType, payload any) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		slog.Error("webhook emit: marshal payload", "err", err, "event", eventType, "customer", customerID)

@@ -8,8 +8,9 @@
 // key path on stdout so the companion Python script can pick them up.
 //
 // Run with:
-//   DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable \
-//     go run scripts/enc_setup.go
+//
+//	DATABASE_URL=postgres://postgres:postgres@127.0.0.1:5432/onkernel_db?sslmode=disable \
+//	  go run scripts/enc_setup.go
 //
 // The proxy must already be running on :8080 with the same DB. Restart the
 // proxy after running this so the policy engine's in-memory cache picks up

@@ -6,8 +6,8 @@
 // The email_log persistence path goes through real Postgres so the
 // "one row per attempt" guarantee is genuinely tested.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/email/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/email/...
 package email
 
 import (

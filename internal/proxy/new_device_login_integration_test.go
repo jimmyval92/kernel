@@ -4,14 +4,14 @@
 //
 // The two scenarios PSE specified:
 //
-//   TestNewDeviceLogin_FiresOnFirstSeenDevice
-//     First successful login with a never-before-seen (user, fingerprint)
-//     fires SendNewDeviceLogin (one new_device_login row in email_log)
-//     AND records a row in trusted_devices.
+//	TestNewDeviceLogin_FiresOnFirstSeenDevice
+//	  First successful login with a never-before-seen (user, fingerprint)
+//	  fires SendNewDeviceLogin (one new_device_login row in email_log)
+//	  AND records a row in trusted_devices.
 //
-//   TestNewDeviceLogin_SuppressedOnReturnVisit
-//     A return login from the same (user, fingerprint) does NOT fire a
-//     second email — the trigger is strictly first-seen.
+//	TestNewDeviceLogin_SuppressedOnReturnVisit
+//	  A return login from the same (user, fingerprint) does NOT fire a
+//	  second email — the trigger is strictly first-seen.
 //
 // Both tests run through the real HandleLogin path (via the httptest server
 // in setupTOTP), exercise the real fingerprint computation, the real
@@ -44,9 +44,9 @@ import (
 func loginWithUA(t *testing.T, env *totpEnv, email, password, totpCode, userAgent string) int {
 	t.Helper()
 	body, _ := json.Marshal(map[string]string{
-		"email":      email,
-		"password":   password,
-		"totp_code":  totpCode,
+		"email":     email,
+		"password":  password,
+		"totp_code": totpCode,
 	})
 	req, err := http.NewRequest(http.MethodPost, env.srv.URL+"/api/auth/login", bytes.NewReader(body))
 	if err != nil {

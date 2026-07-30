@@ -21,13 +21,13 @@ import (
 type Kind string
 
 const (
-	KindSlack      Kind = "slack"
-	KindWebhook    Kind = "webhook"
-	KindDatadog    Kind = "datadog"
-	KindSplunkHEC  Kind = "splunk_hec"
-	KindSyslogCEF  Kind = "syslog_cef"
-	KindJira       Kind = "jira"
-	KindPagerDuty  Kind = "pagerduty"
+	KindSlack     Kind = "slack"
+	KindWebhook   Kind = "webhook"
+	KindDatadog   Kind = "datadog"
+	KindSplunkHEC Kind = "splunk_hec"
+	KindSyslogCEF Kind = "syslog_cef"
+	KindJira      Kind = "jira"
+	KindPagerDuty Kind = "pagerduty"
 )
 
 // AllKinds returns every valid Kind. Used at boot for the CHECK-constraint

@@ -8,12 +8,12 @@ import (
 )
 
 type Scope struct {
-	ChainID  string                 `json:"chain_id"`
-	Action   string                 `json:"action"`
-	Target   string                 `json:"target"`
-	Amount   float64                `json:"amount"`
-	Currency string                 `json:"currency"`
-	Params   map[string]interface{} `json:"params"`
+	ChainID  string         `json:"chain_id"`
+	Action   string         `json:"action"`
+	Target   string         `json:"target"`
+	Amount   float64        `json:"amount"`
+	Currency string         `json:"currency"`
+	Params   map[string]any `json:"params"`
 
 	// Execution verification (Sprint 04, GOV-V-01). Stamped at ALLOW time so
 	// /v1/execute can reconcile what actually executed against what was

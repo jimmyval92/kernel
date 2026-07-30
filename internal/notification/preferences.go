@@ -167,12 +167,12 @@ func NewPreferenceResolver(store PreferenceStore) *PreferenceResolver {
 // ShouldSend reports whether the given user should receive an event of
 // the given type on the given channel. Decision precedence:
 //
-//   1. UnmuteableEvents floor: tamper_detected (and any future addition)
-//      ALWAYS returns true. This is the PSE gate — the customer can write
-//      `enabled=false` into the store, but the dispatcher won't honor it.
-//   2. Missing store (nil resolver, nil store, or zero rows for this
-//      user) → default-on. Opt-out model.
-//   3. Stored row's `enabled` value.
+//  1. UnmuteableEvents floor: tamper_detected (and any future addition)
+//     ALWAYS returns true. This is the PSE gate — the customer can write
+//     `enabled=false` into the store, but the dispatcher won't honor it.
+//  2. Missing store (nil resolver, nil store, or zero rows for this
+//     user) → default-on. Opt-out model.
+//  3. Stored row's `enabled` value.
 //
 // Lookup failures (a real DB error) FAIL OPEN — we send the event rather
 // than silently swallow it. A swallowed security alert is the worse

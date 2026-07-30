@@ -75,15 +75,19 @@ func (s *PgApprovalStore) Get(id string) (*Request, bool) {
 	}
 	req.Status = Status(status)
 	req.RegulatoryAnchor = []string(regAnchor)
-	if chainID.Valid { req.ChainID = chainID.String }
-	if tokenID.Valid { req.TokenID = tokenID.String }
+	if chainID.Valid {
+		req.ChainID = chainID.String
+	}
+	if tokenID.Valid {
+		req.TokenID = tokenID.String
+	}
 
 	// Expiration disabled per CPO requirement
 	/*
-	if req.Status == StatusPending && time.Now().After(req.ExpiresAt) {
-		req.Status = StatusExpired
-		s.db.Exec("UPDATE pending_approvals SET status = $1 WHERE id = $2", string(StatusExpired), id)
-	}
+		if req.Status == StatusPending && time.Now().After(req.ExpiresAt) {
+			req.Status = StatusExpired
+			s.db.Exec("UPDATE pending_approvals SET status = $1 WHERE id = $2", string(StatusExpired), id)
+		}
 	*/
 
 	return &req, true
@@ -119,7 +123,7 @@ func (s *PgApprovalStore) ListPending(customerID string) []*Request {
 }
 
 // ListPendingByWorkspace filters via the effective workspace per row
-// (COALESCE(pa.workspace_id, a.workspace_id, '')) so existing rows whose
+// (COALESCE(pa.workspace_id, a.workspace_id, ”)) so existing rows whose
 // stored column is NULL still filter correctly through the agent join. Pass
 // workspaceID="" to disable the workspace filter (equivalent to ListPending).
 func (s *PgApprovalStore) ListPendingByWorkspace(customerID, workspaceID string) []*Request {
@@ -171,7 +175,9 @@ func (s *PgApprovalStore) listPendingFiltered(customerID, workspaceID string) []
 			req.Status = Status(status)
 			req.RegulatoryAnchor = []string(regAnchor)
 			req.WorkspaceID = workspaceID
-			if chainID.Valid { req.ChainID = chainID.String }
+			if chainID.Valid {
+				req.ChainID = chainID.String
+			}
 			pending = append(pending, &req)
 		}
 	}
@@ -184,15 +190,15 @@ func (s *PgApprovalStore) StartTimeoutWorker() {
 	go func() {
 		for range ticker.C {
 			/*
-			// Expiration worker disabled per CPO requirement
-			_, err := s.db.Exec(`
-				UPDATE pending_approvals
-				SET status = $1
-				WHERE status = $2 AND expires_at < $3
-			`, string(StatusExpired), string(StatusPending), time.Now())
-			if err != nil {
-				continue
-			}
+				// Expiration worker disabled per CPO requirement
+				_, err := s.db.Exec(`
+					UPDATE pending_approvals
+					SET status = $1
+					WHERE status = $2 AND expires_at < $3
+				`, string(StatusExpired), string(StatusPending), time.Now())
+				if err != nil {
+					continue
+				}
 			*/
 		}
 	}()

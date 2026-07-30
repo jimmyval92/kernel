@@ -18,6 +18,7 @@ import (
 	"github.com/onkernel/kernel/internal/email"
 	"github.com/onkernel/kernel/internal/identity"
 	"github.com/onkernel/kernel/internal/integration"
+	"github.com/onkernel/kernel/internal/integration/notion"
 	"github.com/onkernel/kernel/internal/integration/slack"
 	"github.com/onkernel/kernel/internal/notification"
 	"github.com/onkernel/kernel/internal/plan"
@@ -250,6 +251,10 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	handler.SlackDispatcher = slackDispatcher
 	handler.SecretEnc = secretEnc
 
+	// Internal growth notifier (Notion-as-CRM). nil unless NOTION_TOKEN +
+	// NOTION_EVENTS_DB_ID are set — ships dormant, lights up when configured.
+	handler.NotionNotifier = notion.NewFromEnv()
+
 	// Sprint 03 §4 — outbound webhook fan-out. Store + dispatcher always
 	// wired; the worker only starts when SkipWebhookWorker is false (tests
 	// keep it off to avoid goroutine leaks between runs; production wants it).
@@ -269,25 +274,25 @@ func BuildProxyHandler(db *sql.DB, vCfg *policy.VaultConfig, opts BuildOpts) (*B
 	}
 
 	built := &Built{
-		Handler:          handler,
-		PlanManager:      planManager,
-		AgentStore:       agentStore,
-		AuditStore:       auditStore,
-		CustomerStore:    customerStore,
-		Engine:           engine,
-		PolicyStore:      policyStore,
-		ApprovalStore:    approvalStore,
-		SessionStore:     sessionStore,
-		ControlStore:     controlStore,
-		CircuitManager:   circuitManager,
-		TokenStore:       tokenStore,
-		NotifService:     notifService,
-		IntegrationStore: integrationStore,
-		SlackOAuth:       slackOAuth,
-		SlackState:       slackState,
-		SlackDispatcher:  slackDispatcher,
-		SecretEnc:        secretEnc,
-		AuditSigner:      auditSigner,
+		Handler:           handler,
+		PlanManager:       planManager,
+		AgentStore:        agentStore,
+		AuditStore:        auditStore,
+		CustomerStore:     customerStore,
+		Engine:            engine,
+		PolicyStore:       policyStore,
+		ApprovalStore:     approvalStore,
+		SessionStore:      sessionStore,
+		ControlStore:      controlStore,
+		CircuitManager:    circuitManager,
+		TokenStore:        tokenStore,
+		NotifService:      notifService,
+		IntegrationStore:  integrationStore,
+		SlackOAuth:        slackOAuth,
+		SlackState:        slackState,
+		SlackDispatcher:   slackDispatcher,
+		SecretEnc:         secretEnc,
+		AuditSigner:       auditSigner,
 		WebhookStore:      webhookStore,
 		WebhookDispatcher: webhookDispatcher,
 		WebhookWorker:     webhookWorker,

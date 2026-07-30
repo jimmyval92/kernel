@@ -155,9 +155,9 @@ func (e *envTest) setActionsUsed(t *testing.T, workspaceID string, used int) {
 	}
 }
 
-func (e *envTest) postAgentAction(t *testing.T, apiKey, intent, action, target string, params map[string]interface{}) (int, http.Header, map[string]interface{}) {
+func (e *envTest) postAgentAction(t *testing.T, apiKey, intent, action, target string, params map[string]any) (int, http.Header, map[string]any) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]interface{}{"action": action, "target": target, "params": params})
+	body, _ := json.Marshal(map[string]any{"action": action, "target": target, "params": params})
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodPost, e.proxySrv.URL+"/v1/agent-action", bytes.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+apiKey)
 	req.Header.Set("Content-Type", "application/json")
@@ -168,7 +168,7 @@ func (e *envTest) postAgentAction(t *testing.T, apiKey, intent, action, target s
 	}
 	defer resp.Body.Close()
 	raw, _ := io.ReadAll(resp.Body)
-	var b map[string]interface{}
+	var b map[string]any
 	json.Unmarshal(raw, &b)
 	return resp.StatusCode, resp.Header, b
 }
@@ -185,17 +185,17 @@ func TestSandboxActionCap_DeniesWithStructuredEnvelope(t *testing.T) {
 	e.setActionsUsed(t, "sandbox-actioncap-prod", 4_999)
 
 	// 5000th: ALLOWED
-	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status >= 400 {
 		t.Fatalf("5000th action: status=%d, want <400 (this is the cap, not the wall)", status)
 	}
 
 	// 5001st: DENIED with structured envelope
-	status, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status != 402 {
 		t.Fatalf("5001st action: status=%d, want 402 (Payment Required)", status)
 	}
-	errBlock, ok := body["error"].(map[string]interface{})
+	errBlock, ok := body["error"].(map[string]any)
 	if !ok {
 		t.Fatalf("response body missing structured `error` block: %+v", body)
 	}
@@ -218,7 +218,7 @@ func TestProOverage_AllowedWithMeteredTag(t *testing.T) {
 	// Park counter just past the cap.
 	e.setActionsUsed(t, "pro-overage-prod", 60_000)
 
-	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status >= 400 {
 		t.Fatalf("Pro overage: status=%d, want <400 (overage allows up to ceiling)", status)
 	}
@@ -252,7 +252,7 @@ func TestProSoftWarning_EmitsWarningHeader(t *testing.T) {
 
 	e.setActionsUsed(t, "pro-soft-prod", 99_999)
 
-	status, hdr, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, hdr, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status >= 400 {
 		t.Fatalf("100k crossing: status=%d, want <400", status)
 	}
@@ -273,7 +273,7 @@ func TestProSoftWarning_EmitsWarningHeader(t *testing.T) {
 	}
 
 	// Second request must NOT emit another warning header.
-	status, hdr2, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, hdr2, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status >= 400 {
 		t.Fatalf("second request unexpected status: %d", status)
 	}
@@ -293,17 +293,17 @@ func TestProHardCeiling_DeniesWithCeilingCode(t *testing.T) {
 	e.setActionsUsed(t, "pro-ceil-prod", 149_999)
 
 	// 150,000th: allowed (this is the ceiling, not the wall)
-	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status >= 400 {
 		t.Fatalf("150000th: status=%d, want <400", status)
 	}
 
 	// 150,001st: ceiling hit
-	status, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, _, body := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status != 402 {
 		t.Fatalf("150001st: status=%d, want 402", status)
 	}
-	errBlock, _ := body["error"].(map[string]interface{})
+	errBlock, _ := body["error"].(map[string]any)
 	if errBlock["code"] != "plan_ceiling_hit" {
 		t.Errorf("error.code = %v, want plan_ceiling_hit (Enterprise upsell signal)", errBlock["code"])
 	}
@@ -324,7 +324,7 @@ func TestEnterpriseUnlimited_NoDenial(t *testing.T) {
 
 	e.setActionsUsed(t, "ent-prod", 999_999)
 
-	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]interface{}{"sql": "SELECT 1"})
+	status, _, _ := e.postAgentAction(t, apiKey, "data_access", "execute_query", "postgres", map[string]any{"sql": "SELECT 1"})
 	if status >= 400 {
 		t.Fatalf("Enterprise unlimited: status=%d, want <400 — Enterprise must never deny on action quota", status)
 	}

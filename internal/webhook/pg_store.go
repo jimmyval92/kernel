@@ -107,16 +107,16 @@ func (s *PgStore) ListEnabledEndpointsForEvent(customerID, eventType string) ([]
 // sql.ErrNoRows so the handler 404s. Secret is NEVER mutable via this path
 // — use RotateSecret.
 type EndpointUpdate struct {
-	URL                *string
-	Enabled            *bool
-	EnabledEventTypes  *[]string
+	URL               *string
+	Enabled           *bool
+	EnabledEventTypes *[]string
 }
 
 func (s *PgStore) UpdateEndpointFields(id, customerID string, upd EndpointUpdate) error {
 	// Build a dynamic SET clause. Bounded fields, no SQL injection surface
 	// (the column names are constants chosen by upd's presence flags).
 	sets := []string{}
-	args := []interface{}{}
+	args := []any{}
 	idx := 1
 	if upd.URL != nil {
 		sets = append(sets, "url = $"+itoa(idx))
@@ -276,10 +276,10 @@ func (s *PgStore) ClaimNextReady(now time.Time) (*Delivery, error) {
 // bump attempt_count + last_*; on permanent failure, also stamp
 // failed_permanently_at.
 type AttemptOutcome struct {
-	Status              int
-	Body                string // truncated to MaxResponseBodyBytes upstream
-	Delivered           bool
-	FailedPermanently   bool
+	Status            int
+	Body              string // truncated to MaxResponseBodyBytes upstream
+	Delivered         bool
+	FailedPermanently bool
 }
 
 func (s *PgStore) RecordAttempt(deliveryID string, now time.Time, out AttemptOutcome) error {

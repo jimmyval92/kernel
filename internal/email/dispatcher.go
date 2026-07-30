@@ -37,12 +37,12 @@ import (
 type EventType string
 
 const (
-	EventVerification    EventType = "verification"
-	EventPasswordReset   EventType = "password_reset"
-	EventHITLPending     EventType = "hitl_pending"
-	EventHITLResolved    EventType = "hitl_resolved"
-	EventNewDeviceLogin  EventType = "new_device_login"
-	EventTamperDetected  EventType = "tamper_detected"
+	EventVerification   EventType = "verification"
+	EventPasswordReset  EventType = "password_reset"
+	EventHITLPending    EventType = "hitl_pending"
+	EventHITLResolved   EventType = "hitl_resolved"
+	EventNewDeviceLogin EventType = "new_device_login"
+	EventTamperDetected EventType = "tamper_detected"
 )
 
 // HITLRationale is the minimal already-redacted shape we surface in
@@ -51,9 +51,9 @@ const (
 // future field. Forcing the call site to pass these three exact fields keeps
 // the "raw secret/PII never reaches Postmark" invariant local and obvious.
 type HITLRationale struct {
-	ControlID    string // e.g. "GOV-D-02"
-	Layer        string // "scanner" | "policy" | "intent" | "control"
-	MatchedHint  string // ALREADY REDACTED (governance.Redact output) or empty
+	ControlID   string // e.g. "GOV-D-02"
+	Layer       string // "scanner" | "policy" | "intent" | "control"
+	MatchedHint string // ALREADY REDACTED (governance.Redact output) or empty
 }
 
 // Dispatcher is the public surface every trigger site calls. Each method is

@@ -5,8 +5,8 @@
 // audit_events.context column — with the IBAN redacted. Reuses setupEnv /
 // seedCustomerWithAgent / postAgentAction from the sibling integration files.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -31,7 +31,7 @@ func TestActionContext_WireTransferRoundTrips(t *testing.T) {
 	// always-allow seeded policy approves it. "mock" isn't a registered target
 	// in the harness, so it takes the "no webhook configured, executed" branch
 	// — which still logs EventActionExecuted with the captured context.
-	status, _, body := e.postAgentAction(t, apiKey, "playground", "wire_transfer", "mock", map[string]interface{}{
+	status, _, body := e.postAgentAction(t, apiKey, "playground", "wire_transfer", "mock", map[string]any{
 		"amount":           5000.0,
 		"currency":         "USD",
 		"beneficiary_name": "Demo Vendor",
@@ -65,8 +65,8 @@ func TestActionContext_WireTransferRoundTrips(t *testing.T) {
 	}
 
 	var ctx struct {
-		Action string                 `json:"action"`
-		Fields map[string]interface{} `json:"fields"`
+		Action string         `json:"action"`
+		Fields map[string]any `json:"fields"`
 	}
 	if err := json.Unmarshal(ctxJSON, &ctx); err != nil {
 		t.Fatalf("unmarshal context: %v", err)

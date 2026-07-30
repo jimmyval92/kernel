@@ -23,8 +23,8 @@ import (
 // those params against the approved fingerprint and forwards them downstream.
 // Absent → legacy behaviour (forward the approved scope; no reconciliation).
 type ExecuteRequest struct {
-	ExecutedParams map[string]interface{} `json:"executed_params,omitempty"`
-	ExecutedAction string                 `json:"executed_action,omitempty"`
+	ExecutedParams map[string]any `json:"executed_params,omitempty"`
+	ExecutedAction string         `json:"executed_action,omitempty"`
 }
 
 // reconcileExecution fingerprints the executed material params, classifies the

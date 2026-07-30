@@ -55,9 +55,9 @@ const (
 // keyed by either AgentID or ChainID depending on WindowBy.
 type AggregatedMetrics struct {
 	CustomerID                string    `json:"customer_id"`
-	WindowBy                  string    `json:"window_by"`            // "agent"|"chain"
-	AgentID                   string    `json:"agent_id,omitempty"`   // populated when WindowByAgent
-	ChainID                   string    `json:"chain_id,omitempty"`   // populated when WindowByChain
+	WindowBy                  string    `json:"window_by"`          // "agent"|"chain"
+	AgentID                   string    `json:"agent_id,omitempty"` // populated when WindowByAgent
+	ChainID                   string    `json:"chain_id,omitempty"` // populated when WindowByChain
 	PeriodStart               time.Time `json:"period_start"`
 	PeriodEnd                 time.Time `json:"period_end"`
 	TotalActions              int64     `json:"total_actions"`
@@ -66,9 +66,9 @@ type AggregatedMetrics struct {
 	RequireHumanCount         int64     `json:"require_human_count"`
 	BlockedCount              int64     `json:"blocked_count"`
 	OverrideCount             int64     `json:"override_count"`
-	DenyRate                  float64   `json:"deny_rate"`                       // DenyCount / TotalActions
-	RequireHumanRate          float64   `json:"require_human_rate"`              // RequireHumanCount / TotalActions
-	MeanTimeToApprovalSec     float64   `json:"mean_time_to_approval_seconds"`   // resolved escalations only
+	DenyRate                  float64   `json:"deny_rate"`                     // DenyCount / TotalActions
+	RequireHumanRate          float64   `json:"require_human_rate"`            // RequireHumanCount / TotalActions
+	MeanTimeToApprovalSec     float64   `json:"mean_time_to_approval_seconds"` // resolved escalations only
 	EscalationsOccurred       int64     `json:"escalations_occurred"`
 	EscalationsFailedTTL      int64     `json:"escalations_failed_ttl"`
 	EscalationsFailedOverride int64     `json:"escalations_failed_override"`

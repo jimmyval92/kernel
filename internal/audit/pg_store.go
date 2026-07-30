@@ -697,7 +697,7 @@ func (s *PgAuditStore) GetGlobalStats(customerID, workspaceID string, days int) 
 		SELECT event, COUNT(*)
 		FROM audit_events
 		WHERE customer_id = $1 AND created_at >= NOW() - $2::interval`
-	args := []interface{}{customerID, interval}
+	args := []any{customerID, interval}
 	if workspaceID != "" {
 		query += ` AND workspace_id = $3`
 		args = append(args, workspaceID)
@@ -753,7 +753,7 @@ func (s *PgAuditStore) GetDecisionVolume(customerID, workspaceID string, days in
 				COUNT(*) as count
 			FROM audit_events
 			WHERE customer_id = $1 AND created_at >= NOW() - INTERVAL '24 hours'`
-		args := []interface{}{customerID}
+		args := []any{customerID}
 		if workspaceID != "" {
 			query += ` AND workspace_id = $2`
 			args = append(args, workspaceID)
@@ -806,7 +806,7 @@ func (s *PgAuditStore) GetDecisionVolume(customerID, workspaceID string, days in
 			COUNT(*) as count
 		FROM audit_events
 		WHERE customer_id = $1 AND created_at >= NOW() - $2::interval`
-	args := []interface{}{customerID, interval}
+	args := []any{customerID, interval}
 	if workspaceID != "" {
 		query += ` AND workspace_id = $3`
 		args = append(args, workspaceID)

@@ -70,7 +70,7 @@ func TestSummariseEscalations(t *testing.T) {
 func TestScanRegulatoryAnchor(t *testing.T) {
 	tests := []struct {
 		name string
-		in   interface{}
+		in   any
 		want []string
 	}{
 		{"nil", nil, nil},
@@ -157,7 +157,7 @@ func TestWriteUnderwriterNDJSON(t *testing.T) {
 		if strings.HasSuffix(line, ",") {
 			t.Errorf("line %d has trailing comma — NDJSON forbids it: %q", i, line)
 		}
-		var obj map[string]interface{}
+		var obj map[string]any
 		if err := json.Unmarshal([]byte(line), &obj); err != nil {
 			t.Errorf("line %d not valid JSON: %q (err=%v)", i, line, err)
 		}

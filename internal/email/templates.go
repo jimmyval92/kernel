@@ -22,7 +22,7 @@ import (
 var tmplFS embed.FS
 
 // renderText renders a text-template by name with data, returning the body.
-func renderText(name string, data interface{}) (string, error) {
+func renderText(name string, data any) (string, error) {
 	t, err := texttpl.ParseFS(tmplFS, "templates/"+name+".txt")
 	if err != nil {
 		return "", fmt.Errorf("email: parse text template %q: %w", name, err)
@@ -37,7 +37,7 @@ func renderText(name string, data interface{}) (string, error) {
 // renderHTML renders an html-template by name with data. html/template's
 // context-aware auto-escape ensures matched_hint / control_id / IP / UA /
 // any user-supplied value is escaped before it lands in the body.
-func renderHTML(name string, data interface{}) (string, error) {
+func renderHTML(name string, data any) (string, error) {
 	t, err := htmltpl.ParseFS(tmplFS, "templates/"+name+".html")
 	if err != nil {
 		return "", fmt.Errorf("email: parse html template %q: %w", name, err)

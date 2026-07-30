@@ -13,8 +13,8 @@
 // password_reset_tokens + users.verify_token_hash) goes through real Postgres
 // because that's where the row-per-attempt guarantee lives.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -51,9 +51,9 @@ type stubResetCall struct {
 }
 
 type recordingDispatcher struct {
-	mu      sync.Mutex
-	verify  []stubVerifyCall
-	reset   []stubResetCall
+	mu     sync.Mutex
+	verify []stubVerifyCall
+	reset  []stubResetCall
 }
 
 func (r *recordingDispatcher) SendVerification(_ context.Context, userEmail, token string) {

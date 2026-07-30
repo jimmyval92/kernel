@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/onkernel/kernel/internal/auth"
+	"github.com/onkernel/kernel/internal/integration/notion"
 	"github.com/onkernel/kernel/internal/playground"
 )
 
@@ -73,6 +74,14 @@ func (h *ProxyHandler) HandlePlaygroundSignup(w http.ResponseWriter, r *http.Req
 		slog.Info("playground signup", "email", email, "ip", ip)
 	}
 
+	// Internal growth notifier — record the sandbox "try" in Notion-as-CRM.
+	// Anonymous (no business). Fire-and-forget; no-op unless configured.
+	h.NotionNotifier.Notify(notion.Event{
+		Type:  notion.EventSandboxTry,
+		Email: email,
+		When:  time.Now().UTC(),
+	})
+
 	// Issue a 1-hour ephemeral JWT scoped to the playground customer.
 	ttl := time.Hour
 	tok, err := auth.GenerateTokenWithTTL(playground.CustomerID, email, "playground", ttl)
@@ -108,26 +117,26 @@ func (h *ProxyHandler) HandlePlaygroundEcho(w http.ResponseWriter, r *http.Reque
 		return
 	}
 
-	var payload map[string]interface{}
+	var payload map[string]any
 	_ = json.NewDecoder(r.Body).Decode(&payload)
 
 	action, _ := payload["action"].(string)
 
-	var result map[string]interface{}
+	var result map[string]any
 	switch action {
 	case "wire_transfer", "transfer", "payment":
-		result = map[string]interface{}{
+		result = map[string]any{
 			"transfer_id": "txn_" + uuid.New().String()[:8],
 			"status":      "settled",
 			"message":     "Mock transfer executed in playground sandbox",
 		}
 	case "execute_query", "query":
-		result = map[string]interface{}{
-			"rows":    []map[string]interface{}{{"id": 1, "name": "Mock User"}},
+		result = map[string]any{
+			"rows":    []map[string]any{{"id": 1, "name": "Mock User"}},
 			"message": "Mock query result from playground sandbox",
 		}
 	default:
-		result = map[string]interface{}{
+		result = map[string]any{
 			"status":  "ok",
 			"action":  action,
 			"message": "Mock response from playground sandbox",

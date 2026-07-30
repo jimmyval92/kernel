@@ -13,7 +13,7 @@ type Violation struct {
 
 var (
 	// Very simple heuristic rules for Phase 1.
-	
+
 	// Secret Regexes
 	secretMatchers = []struct {
 		Name  string
@@ -49,7 +49,7 @@ var (
 	}
 )
 
-func analyzeValue(key string, val interface{}, path string) (secrets []Violation, pii []Violation, injections []Violation) {
+func analyzeValue(key string, val any, path string) (secrets []Violation, pii []Violation, injections []Violation) {
 	switch v := val.(type) {
 	case string:
 		// Check against secrets (Hard Failure)
@@ -62,7 +62,7 @@ func analyzeValue(key string, val interface{}, path string) (secrets []Violation
 				})
 			}
 		}
-		
+
 		// Check against PII (Alerting).
 		//
 		// Whitelisted keys are fields where the customer's API contract
@@ -75,15 +75,15 @@ func analyzeValue(key string, val interface{}, path string) (secrets []Violation
 		// to be doing. "cc" and "bcc" follow the same pattern; "from" is
 		// added defensively for reply-style email actions.
 		whitelist := map[string]bool{
-			"email":             true,
-			"beneficiary_name":  true,
-			"account_id":        true,
-			"beneficiary_iban":  true,
-			"to":                true,
-			"recipient":         true,
-			"cc":                true,
-			"bcc":               true,
-			"from":              true,
+			"email":            true,
+			"beneficiary_name": true,
+			"account_id":       true,
+			"beneficiary_iban": true,
+			"to":               true,
+			"recipient":        true,
+			"cc":               true,
+			"bcc":              true,
+			"from":             true,
 		}
 		if !whitelist[key] {
 			for _, m := range piiMatchers {
@@ -108,13 +108,13 @@ func analyzeValue(key string, val interface{}, path string) (secrets []Violation
 			}
 		}
 
-	case map[string]interface{}:
+	case map[string]any:
 		s, p, i := AnalyzeParams(v, path)
 		secrets = append(secrets, s...)
 		pii = append(pii, p...)
 		injections = append(injections, i...)
 
-	case []interface{}:
+	case []any:
 		for idx, item := range v {
 			s, p, i := analyzeValue(fmt.Sprintf("%d", idx), item, fmt.Sprintf("%s[%d]", path, idx))
 			secrets = append(secrets, s...)
@@ -122,16 +122,16 @@ func analyzeValue(key string, val interface{}, path string) (secrets []Violation
 			injections = append(injections, i...)
 		}
 	}
-	
+
 	return secrets, pii, injections
 }
 
-// AnalyzeParams recursively inspects the map payload 
-func AnalyzeParams(params map[string]interface{}, currentPath string) ([]Violation, []Violation, []Violation) {
+// AnalyzeParams recursively inspects the map payload
+func AnalyzeParams(params map[string]any, currentPath string) ([]Violation, []Violation, []Violation) {
 	if currentPath == "" {
 		currentPath = "params"
 	}
-	
+
 	var secrets []Violation
 	var pii []Violation
 	var injections []Violation

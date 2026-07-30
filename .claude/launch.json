@@ -4,8 +4,8 @@
     {
       "name": "kernel-dashboard-dev",
       "runtimeExecutable": "bash",
-      "runtimeArgs": ["-c", "cd /Users/jimmyvaldez/apps/kernel-dashboard && VITE_API_BASE_URL=http://localhost:8085 bun run dev -- --host 127.0.0.1 --port 5173"],
-      "port": 5173
+      "runtimeArgs": ["-c", "cd /Users/jimmyvaldez/apps/kernel-dashboard && VITE_API_BASE_URL=http://localhost:8080 bun run dev -- --host 127.0.0.1 --port 8081"],
+      "port": 8081
     }
   ]
 }

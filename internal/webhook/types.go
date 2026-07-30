@@ -71,13 +71,13 @@ func IsValidEventType(s string) bool {
 // a *byte* slice — never decrypted into a struct field. Decryption happens
 // only inside the worker at sign time.
 type Endpoint struct {
-	ID                 string
-	CustomerID         string
-	URL                string
-	SecretEncrypted    []byte
-	EnabledEventTypes  []string
-	Enabled            bool
-	CreatedAt          time.Time
+	ID                string
+	CustomerID        string
+	URL               string
+	SecretEncrypted   []byte
+	EnabledEventTypes []string
+	Enabled           bool
+	CreatedAt         time.Time
 }
 
 // Delivery is one attempt-history row. The worker UPDATEs attempt_count +

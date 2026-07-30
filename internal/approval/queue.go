@@ -4,8 +4,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/onkernel/kernel/internal/token"
 	"github.com/google/uuid"
+	"github.com/onkernel/kernel/internal/token"
 )
 
 type Status string
@@ -18,22 +18,22 @@ const (
 )
 
 type Request struct {
-	ID         string      `json:"id"`
-	ChainID    string      `json:"chain_id"`
-	CustomerID string      `json:"customer_id"`
+	ID         string `json:"id"`
+	ChainID    string `json:"chain_id"`
+	CustomerID string `json:"customer_id"`
 	// WorkspaceID is the sandbox|prod workspace the approval belongs to,
 	// inherited from its agent. Lets /api/approvals honor X-Workspace-Kind
 	// (Feature 10). Resolved at read time (COALESCE of the stored column and
 	// the agent's workspace) so it's correct even for rows written before the
 	// column is populated. Empty on the in-memory store.
 	WorkspaceID string      `json:"workspace_id,omitempty"`
-	AgentID    string      `json:"agent_id"`
-	Action     string      `json:"action"`
-	Scope      token.Scope `json:"scope"`
-	Status     Status      `json:"status"`
-	CreatedAt  time.Time   `json:"created_at"`
-	ExpiresAt  time.Time   `json:"expires_at"`
-	TokenID    string      `json:"token_id,omitempty"` // ID of the token issued after approval
+	AgentID     string      `json:"agent_id"`
+	Action      string      `json:"action"`
+	Scope       token.Scope `json:"scope"`
+	Status      Status      `json:"status"`
+	CreatedAt   time.Time   `json:"created_at"`
+	ExpiresAt   time.Time   `json:"expires_at"`
+	TokenID     string      `json:"token_id,omitempty"` // ID of the token issued after approval
 	// RegulatoryAnchor (W1.11 + W1.9-F.anchors) — captured from the originating
 	// policy's RegulatoryRefs at CreatePending time. The finalize-time audit
 	// row (manual via dashboard OR Slack callback) re-emits these so the

@@ -7,7 +7,7 @@ import (
 
 func TestBuildContext_WireTransfer_RedactsIBAN(t *testing.T) {
 	const rawIBAN = "GB29NWBK60161331926819"
-	ctx := BuildContext("wire_transfer", map[string]interface{}{
+	ctx := BuildContext("wire_transfer", map[string]any{
 		"amount":           5000.0,
 		"currency":         "USD",
 		"beneficiary_name": "Demo Vendor",
@@ -51,7 +51,7 @@ func TestBuildContext_WireTransfer_RedactsIBAN(t *testing.T) {
 
 func TestBuildContext_ExecuteQuery_TruncatesSQL(t *testing.T) {
 	longSQL := "SELECT * FROM t WHERE x = '" + strings.Repeat("a", 600) + "'"
-	ctx := BuildContext("execute_query", map[string]interface{}{
+	ctx := BuildContext("execute_query", map[string]any{
 		"database":  "analytics",
 		"sql":       longSQL,
 		"row_limit": 100,
@@ -73,7 +73,7 @@ func TestBuildContext_ExecuteQuery_TruncatesSQL(t *testing.T) {
 
 func TestBuildContext_SendEmail_RedactsRecipient(t *testing.T) {
 	const rawTo = "ceo@acme-corp.example.com"
-	ctx := BuildContext("send_email", map[string]interface{}{
+	ctx := BuildContext("send_email", map[string]any{
 		"to":      rawTo,
 		"subject": "Q3 numbers",
 	})
@@ -90,14 +90,14 @@ func TestBuildContext_SendEmail_RedactsRecipient(t *testing.T) {
 }
 
 func TestBuildContext_UnknownAction_Nil(t *testing.T) {
-	if ctx := BuildContext("frobnicate", map[string]interface{}{"x": 1}); ctx != nil {
+	if ctx := BuildContext("frobnicate", map[string]any{"x": 1}); ctx != nil {
 		t.Errorf("unknown action should yield nil, got %+v", ctx)
 	}
 }
 
 func TestBuildContext_KnownActionNoFields_Nil(t *testing.T) {
 	// Registered action but none of its params present → nil (nothing to store).
-	if ctx := BuildContext("wire_transfer", map[string]interface{}{"unrelated": 1}); ctx != nil {
+	if ctx := BuildContext("wire_transfer", map[string]any{"unrelated": 1}); ctx != nil {
 		t.Errorf("no recognised fields should yield nil, got %+v", ctx)
 	}
 	if ctx := BuildContext("wire_transfer", nil); ctx != nil {
@@ -106,7 +106,7 @@ func TestBuildContext_KnownActionNoFields_Nil(t *testing.T) {
 }
 
 func TestBuildContext_OmitsAbsentFields(t *testing.T) {
-	ctx := BuildContext("wire_transfer", map[string]interface{}{"amount": 10.0})
+	ctx := BuildContext("wire_transfer", map[string]any{"amount": 10.0})
 	if ctx == nil {
 		t.Fatal("nil context")
 	}

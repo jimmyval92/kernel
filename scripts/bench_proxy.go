@@ -282,10 +282,10 @@ func fireOne(ctx context.Context, client *http.Client, target, apiKey string, bo
 func buildPayload(size int, action, target string) []byte {
 	// Estimate fixed overhead first; pad params to fill the rest.
 	skeleton := map[string]any{
-		"action":           action,
-		"target":           target,
-		"params":           map[string]any{},
-		"reasoning_trace":  "bench",
+		"action":          action,
+		"target":          target,
+		"params":          map[string]any{},
+		"reasoning_trace": "bench",
 	}
 	fixedBytes, _ := json.Marshal(skeleton)
 	overhead := len(fixedBytes) + 30 // params keys + JSON syntax slack

@@ -109,11 +109,12 @@ var defaultAuditStreamBucket = newAuditStreamRateBucket()
 // HandleAuditStream serves the §6 SIEM NDJSON pull endpoint.
 //
 // Status codes:
-//   200 — NDJSON body. Cache-Control: no-store.
-//   400 — limit out of range, or method not GET.
-//   401 — no Authorization / not Bearer / bad API key.
-//   403 — key authenticated but lacks audit:read / full_access scope.
-//   429 — rate limit (>1/sec/customer). Retry-After: 1.
+//
+//	200 — NDJSON body. Cache-Control: no-store.
+//	400 — limit out of range, or method not GET.
+//	401 — no Authorization / not Bearer / bad API key.
+//	403 — key authenticated but lacks audit:read / full_access scope.
+//	429 — rate limit (>1/sec/customer). Retry-After: 1.
 //
 // Cursor lives in the `since` query param; an empty cursor streams from
 // the start of the chain. The next cursor is returned in the

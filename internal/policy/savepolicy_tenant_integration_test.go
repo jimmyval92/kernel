@@ -5,8 +5,8 @@
 // reassigned) by a SavePolicy carrying a different customer_id. Same-customer
 // upserts must still work.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/policy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/policy/...
 package policy_test
 
 import (

@@ -6,8 +6,8 @@
 // Reuses setupEnv / seedCustomerWithAgent / mintJWT / reportServer / getReport
 // from the sibling integration files in this package.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -40,7 +40,7 @@ func TestComplianceReport_Attestation(t *testing.T) {
 	if status != 200 {
 		t.Fatalf("intact report: status=%d, want 200 (body=%+v)", status, body)
 	}
-	att, ok := body["attestation"].(map[string]interface{})
+	att, ok := body["attestation"].(map[string]any)
 	if !ok {
 		t.Fatalf("report missing attestation block: %+v", body)
 	}
@@ -72,7 +72,7 @@ func TestComplianceReport_Attestation(t *testing.T) {
 	if status2 != 200 {
 		t.Fatalf("post-tamper report: status=%d, want 200 (report still renders; attestation flags the break)", status2)
 	}
-	att2, ok := body2["attestation"].(map[string]interface{})
+	att2, ok := body2["attestation"].(map[string]any)
 	if !ok {
 		t.Fatalf("post-tamper report missing attestation: %+v", body2)
 	}

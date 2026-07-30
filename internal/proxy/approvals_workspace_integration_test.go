@@ -5,8 +5,8 @@
 // Reuses setupEnv / seedCustomerWithAgent / mintJWT from the sibling
 // integration files in this package.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -33,7 +33,7 @@ func approvalsServer(t *testing.T, built *proxy.Built) *httptest.Server {
 	return srv
 }
 
-func listApprovals(t *testing.T, srv *httptest.Server, jwt, workspaceKind string) (int, []map[string]interface{}) {
+func listApprovals(t *testing.T, srv *httptest.Server, jwt, workspaceKind string) (int, []map[string]any) {
 	t.Helper()
 	req, _ := http.NewRequestWithContext(context.Background(), http.MethodGet, srv.URL+"/api/approvals", nil)
 	req.Header.Set("Authorization", "Bearer "+jwt)
@@ -45,7 +45,7 @@ func listApprovals(t *testing.T, srv *httptest.Server, jwt, workspaceKind string
 		t.Fatalf("GET /api/approvals: %v", err)
 	}
 	defer resp.Body.Close()
-	var out []map[string]interface{}
+	var out []map[string]any
 	json.NewDecoder(resp.Body).Decode(&out)
 	return resp.StatusCode, out
 }

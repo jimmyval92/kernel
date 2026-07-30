@@ -5,30 +5,31 @@
 // Pins the spec's §7 acceptance criteria + the schema-reality call-outs from
 // engineering/handoffs/sprint-04-demo-sse-backend-2026-06-11.md:
 //
-//   TestUnderwriter_HappyPath_JSONandNDJSON
-//     A 30-day window with one of each outcome (occurred / failed_ttl /
-//     failed_override / pending). JSON envelope renders. NDJSON serialises
-//     one line per row with the §6 contract.
+//	TestUnderwriter_HappyPath_JSONandNDJSON
+//	  A 30-day window with one of each outcome (occurred / failed_ttl /
+//	  failed_override / pending). JSON envelope renders. NDJSON serialises
+//	  one line per row with the §6 contract.
 //
-//   TestUnderwriter_CrossTenant — THE pin test (lessons.md #50, #53).
-//     Customer A's render NEVER sees customer B's escalations, even when the
-//     queries share a chain_id. A request scoped to a non-existent customer
-//     returns empty (NOT 403 — avoids the existence info-leak per
-//     audit-stream review 2026-06-08).
+//	TestUnderwriter_CrossTenant — THE pin test (lessons.md #50, #53).
+//	  Customer A's render NEVER sees customer B's escalations, even when the
+//	  queries share a chain_id. A request scoped to a non-existent customer
+//	  returns empty (NOT 403 — avoids the existence info-leak per
+//	  audit-stream review 2026-06-08).
 //
-//   TestRequiredEscalationEvidence_FiltersByEventColumn
-//     Regression-pin: rows with verdict='REQUIRE_HUMAN' but event!='escalated'
-//     are NOT counted as escalations (verdict is hardcoded '' on INSERT —
-//     pg_store.go:169 — so any future "let me filter by verdict" PR would
-//     return zero rows). Rows with event='escalated' ARE counted.
+//	TestRequiredEscalationEvidence_FiltersByEventColumn
+//	  Regression-pin: rows with verdict='REQUIRE_HUMAN' but event!='escalated'
+//	  are NOT counted as escalations (verdict is hardcoded '' on INSERT —
+//	  pg_store.go:169 — so any future "let me filter by verdict" PR would
+//	  return zero rows). Rows with event='escalated' ARE counted.
 //
-//   TestAggregatedMetrics_WindowByAgentVsChain
-//     Same fixture set, two different windowBy values, two different
-//     aggregations. Pins that the dimension parameter actually segments.
+//	TestAggregatedMetrics_WindowByAgentVsChain
+//	  Same fixture set, two different windowBy values, two different
+//	  aggregations. Pins that the dimension parameter actually segments.
 //
 // Run with:
-//   TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//     go test -tags=integration -run TestUnderwriter ./internal/compliance/...
+//
+//	TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	  go test -tags=integration -run TestUnderwriter ./internal/compliance/...
 //
 // Same connect + migrate + TRUNCATE convention as the other audit + proxy
 // integration suites. The compliance package needs the audit store to seed
@@ -174,7 +175,7 @@ func TestUnderwriter_HappyPath_JSONandNDJSON(t *testing.T) {
 
 	report, err := RenderUnderwriterReport(context.Background(), db, cust, agent, periodStart, periodEnd,
 		&Attestation{ChainIntact: true, RowsVerified: 8, SigningKeyFingerprint: "ed25519:test", VerifiedAt: time.Now().UTC().Format(time.RFC3339)},
-		map[string]interface{}{"tier": "sandbox", "current_setting_days": 7},
+		map[string]any{"tier": "sandbox", "current_setting_days": 7},
 		time.Now())
 	if err != nil {
 		t.Fatalf("RenderUnderwriterReport: %v", err)
@@ -220,7 +221,7 @@ func TestUnderwriter_HappyPath_JSONandNDJSON(t *testing.T) {
 		t.Fatalf("want 7 NDJSON lines, got %d:\n%s", len(lines), ndjson.String())
 	}
 	for i, line := range lines {
-		var obj map[string]interface{}
+		var obj map[string]any
 		if err := json.Unmarshal([]byte(line), &obj); err != nil {
 			t.Errorf("NDJSON line %d not parseable: %q (err=%v)", i, line, err)
 		}
@@ -314,7 +315,7 @@ func TestUnderwriter_CrossTenant(t *testing.T) {
 // TestRequiredEscalationEvidence_FiltersByEventColumn is the regression
 // guard against re-introducing the spec's wrong SQL. The spec writes
 // `WHERE verdict = 'REQUIRE_HUMAN'`, but audit_events.verdict is hardcoded
-// '' on INSERT (pg_store.go:169). Filtering on verdict returns ZERO rows
+// ” on INSERT (pg_store.go:169). Filtering on verdict returns ZERO rows
 // against the real schema. The renderer MUST filter on event='escalated'.
 //
 // This test pins it by seeding rows that have a REQUIRE_HUMAN verdict in

@@ -18,6 +18,7 @@ import (
 	"github.com/onkernel/kernel/internal/auth"
 	"github.com/onkernel/kernel/internal/crypto"
 	"github.com/onkernel/kernel/internal/customer"
+	"github.com/onkernel/kernel/internal/integration/notion"
 	"github.com/onkernel/kernel/internal/plan"
 	"github.com/onkernel/kernel/internal/webhook"
 )
@@ -146,7 +147,7 @@ func (h *ProxyHandler) HandleCreateUser(w http.ResponseWriter, r *http.Request) 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)
 
-	response := map[string]interface{}{
+	response := map[string]any{
 		"user": newUser,
 	}
 	if generatedPassword {
@@ -223,6 +224,15 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	// Internal growth notifier — record the new business in Notion-as-CRM.
+	// Fire-and-forget; no-op unless NOTION_TOKEN/DB are configured.
+	h.NotionNotifier.Notify(notion.Event{
+		Type:     notion.EventRegistered,
+		Email:    req.AdminEmail,
+		Business: req.BusinessName,
+		When:     time.Now().UTC(),
+	})
+
 	// Sprint 03 §2 / ADR-0007 — issue a verification token and email it. We
 	// persist the SHA-256 hash with a 24h expiry (PSE 2026-06-04). The
 	// plaintext token only ever exists in memory + the email body — never
@@ -251,7 +261,7 @@ func (h *ProxyHandler) HandleRegisterBusiness(w http.ResponseWriter, r *http.Req
 	// Sprint 03 §4 — emit customer.registered to any configured webhook
 	// endpoints. Fire-and-forget; failure to enqueue is logged in the
 	// dispatcher, never blocks the 201.
-	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerRegistered, map[string]interface{}{
+	h.emitWebhook(r.Context(), customerID, webhook.EventCustomerRegistered, map[string]any{
 		"customer_id":   customerID,
 		"email":         req.AdminEmail,
 		"registered_at": time.Now().UTC().Format(time.RFC3339),
@@ -425,6 +435,17 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 				auth.IPHintFromRequest(r),
 				time.Now().UTC(),
 			)
+			// Internal growth notifier — record the sandbox login in
+			// Notion-as-CRM. Deliberately gated to the new-device branch (the
+			// same "first time we've seen this user+device" signal that drives
+			// the new-device email), so daily logins from a known device don't
+			// spam the CRM. Fire-and-forget no-op unless configured.
+			h.NotionNotifier.Notify(notion.Event{
+				Type:     notion.EventSandboxLogin,
+				Email:    user.Email,
+				Business: custName,
+				When:     time.Now().UTC(),
+			})
 		}
 		if rerr := h.TrustedDevices.RecordSeen(r.Context(), user.ID, fingerprint); rerr != nil {
 			slog.Error("trusted_devices: RecordSeen failed", "user", user.ID, "err", rerr)
@@ -449,7 +470,7 @@ func (h *ProxyHandler) HandleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	resp := map[string]interface{}{
+	resp := map[string]any{
 		"token":       token,
 		"customer_id": user.CustomerID,
 		"email":       user.Email,
@@ -488,7 +509,7 @@ func (h *ProxyHandler) HandleAuthMe(w http.ResponseWriter, r *http.Request) {
 		blocked = cust.Blocked
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"customer_id": claims.CustomerID,
 		"email":       claims.Email,
 		"role":        claims.Role,
@@ -635,7 +656,7 @@ func (h *ProxyHandler) HandleGetCustomer(w http.ResponseWriter, r *http.Request)
 	}
 
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]interface{}{
+	json.NewEncoder(w).Encode(map[string]any{
 		"id":              cust.ID,
 		"name":            cust.Name,
 		"phone":           cust.Phone,

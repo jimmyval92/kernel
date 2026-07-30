@@ -107,10 +107,10 @@ func (h *ProxyHandler) HandleEnrollTOTP(w http.ResponseWriter, r *http.Request) 
 
 	qrURI, _ := auth.QRDataURI(secret.ProvisioningURI)
 
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"secret":           secret.Plaintext,
 		"provisioning_uri": secret.ProvisioningURI,
-		"qr_png_data_uri": qrURI, // PSE 2026-06-04 rename — was qr_svg; we serve PNG, not SVG.
+		"qr_png_data_uri":  qrURI, // PSE 2026-06-04 rename — was qr_svg; we serve PNG, not SVG.
 		"backup_codes":     plain,
 		"message":          "Save the backup codes — they will NOT be shown again.",
 	})
@@ -277,7 +277,7 @@ func (h *ProxyHandler) HandleRegenerateBackupCodes(w http.ResponseWriter, r *htt
 		http.Error(w, "Failed to persist backup codes", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]interface{}{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"backup_codes": codes,
 		"message":      "Save these codes — old codes are invalidated and new ones will NOT be shown again.",
 	})
@@ -286,7 +286,7 @@ func (h *ProxyHandler) HandleRegenerateBackupCodes(w http.ResponseWriter, r *htt
 // writeJSON is a tiny helper for the 4 TOTP handlers — keeps the
 // Content-Type set + status code + body in a single call. Defined here to
 // avoid a wider refactor of the proxy package.
-func writeJSON(w http.ResponseWriter, status int, body interface{}) {
+func writeJSON(w http.ResponseWriter, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(body)

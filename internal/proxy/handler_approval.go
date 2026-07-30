@@ -138,7 +138,7 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 		h.emailHITLResolved(r.Context(), req.CustomerID, req.ID, "approved", "")
 
 		// Sprint 03 §4 — emit hitl.resolved (approved).
-		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]interface{}{
+		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]any{
 			"customer_id": req.CustomerID,
 			"agent_id":    req.AgentID,
 			"approval_id": input.ID,
@@ -176,7 +176,7 @@ func (h *ProxyHandler) HandleApproveAction(w http.ResponseWriter, r *http.Reques
 		h.emailHITLResolved(r.Context(), req.CustomerID, req.ID, "rejected", input.Reason)
 
 		// Sprint 03 §4 — emit hitl.resolved (rejected).
-		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]interface{}{
+		h.emitWebhook(r.Context(), req.CustomerID, webhook.EventHITLResolved, map[string]any{
 			"customer_id": req.CustomerID,
 			"agent_id":    req.AgentID,
 			"approval_id": input.ID,
@@ -263,25 +263,25 @@ func (h *ProxyHandler) HandleGetApproval(w http.ResponseWriter, r *http.Request)
 
 	switch req.Status {
 	case "approved":
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":   "approved",
 			"decision": "approved",
 			"token_id": req.TokenID,
 			"result":   map[string]string{"message": "Human supervisor approved the action."},
 		})
 	case "denied":
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":   "denied",
 			"decision": "denied",
 			"note":     "Human supervisor denied the action.",
 		})
 	case "expired":
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":   "expired",
 			"decision": "expired",
 		})
 	default: // pending
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status": "pending",
 		})
 	}
@@ -636,25 +636,25 @@ func (h *ProxyHandler) HandleGetApprovalStatus(w http.ResponseWriter, r *http.Re
 
 	switch req.Status {
 	case "approved":
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":   "approved",
 			"decision": "approved",
 			"token_id": req.TokenID,
 			"result":   map[string]string{"message": "Human supervisor approved the action."},
 		})
 	case "denied":
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":   "denied",
 			"decision": "denied",
 			"note":     "Human supervisor denied the action.",
 		})
 	case "expired":
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status":   "expired",
 			"decision": "expired",
 		})
 	default: // pending
-		json.NewEncoder(w).Encode(map[string]interface{}{
+		json.NewEncoder(w).Encode(map[string]any{
 			"status": "pending",
 		})
 	}

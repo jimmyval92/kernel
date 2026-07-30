@@ -1,13 +1,15 @@
 //go:build integration
 
 // HTTP-level integration test for compliance export Feature 2 slice 2:
-//   GET /api/audit/report?scope=agent&agent_id=<id>&date=<YYYY-MM-DD>
+//
+//	GET /api/audit/report?scope=agent&agent_id=<id>&date=<YYYY-MM-DD>
+//
 // plus CSV output (?as=csv or Accept: text/csv). Reuses setupEnv /
 // seedCustomerWithAgent / mintJWT / reportServer from the sibling integration
 // files in this package.
 //
-// Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
-//           go test -tags=integration ./internal/proxy/...
+//	Run with: TEST_DATABASE_URL=postgres://localhost/onkernel_test?sslmode=disable \
+//	          go test -tags=integration ./internal/proxy/...
 package proxy_test
 
 import (
@@ -78,7 +80,7 @@ func TestComplianceReport_AgentDay(t *testing.T) {
 	if !strings.Contains(ctype, "application/json") {
 		t.Errorf("Content-Type = %q, want application/json", ctype)
 	}
-	var rep map[string]interface{}
+	var rep map[string]any
 	if err := json.Unmarshal(body, &rep); err != nil {
 		t.Fatalf("decode report: %v", err)
 	}
@@ -88,10 +90,10 @@ func TestComplianceReport_AgentDay(t *testing.T) {
 	if ec, _ := rep["event_count"].(float64); int(ec) != 2 {
 		t.Fatalf("event_count = %v, want 2", rep["event_count"])
 	}
-	events, _ := rep["events"].([]interface{})
+	events, _ := rep["events"].([]any)
 	var sawControl bool
 	for _, raw := range events {
-		ev, _ := raw.(map[string]interface{})
+		ev, _ := raw.(map[string]any)
 		if ev["control_id"] == "GOV-D-02" && ev["layer"] == "scanner" {
 			sawControl = true
 		}

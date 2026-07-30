@@ -125,25 +125,25 @@ func TestRedactString_IsIdempotent(t *testing.T) {
 // The unredacted params remain in audit_events.result_json for compliance,
 // so the caller's map staying untouched is a load-bearing property.
 func TestRedactParams_DeepWalkAndImmutable(t *testing.T) {
-	in := map[string]interface{}{
+	in := map[string]any{
 		"amount":   5000,
 		"currency": "USD",
-		"meta": map[string]interface{}{
+		"meta": map[string]any{
 			"auth_key": "sk_live_zzzzzzzzzzzzzzzzzzzzzzzz",
-			"tags":     []interface{}{"finance", "AKIAIOSFODNN7EXAMPLE"},
+			"tags":     []any{"finance", "AKIAIOSFODNN7EXAMPLE"},
 		},
 	}
 	out := RedactParams(in)
 
 	// Input untouched.
-	if in["meta"].(map[string]interface{})["auth_key"] != "sk_live_zzzzzzzzzzzzzzzzzzzzzzzz" {
+	if in["meta"].(map[string]any)["auth_key"] != "sk_live_zzzzzzzzzzzzzzzzzzzzzzzz" {
 		t.Fatal("input map was mutated — RedactParams must produce a fresh copy")
 	}
 	// Output deep-redacted.
-	if out["meta"].(map[string]interface{})["auth_key"] != "sk_live_***" {
+	if out["meta"].(map[string]any)["auth_key"] != "sk_live_***" {
 		t.Fatalf("nested Stripe key not redacted: %+v", out)
 	}
-	tags := out["meta"].(map[string]interface{})["tags"].([]interface{})
+	tags := out["meta"].(map[string]any)["tags"].([]any)
 	if tags[1] != "AKIA***" {
 		t.Fatalf("nested AWS key in slice not redacted: %+v", tags)
 	}
@@ -160,7 +160,7 @@ func TestFormatParamsForBlockKit_EmptyShowsNone(t *testing.T) {
 }
 
 func TestFormatParamsForBlockKit_RendersBulletList(t *testing.T) {
-	got := FormatParamsForBlockKit(map[string]interface{}{
+	got := FormatParamsForBlockKit(map[string]any{
 		"amount":   5000,
 		"currency": "USD",
 	})
